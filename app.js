@@ -1317,6 +1317,13 @@ function StaffPanel({ staff, months, ym, user, isAdmin, push }) {
         </div>
       )}
       {editing && <StaffModal
+        onSetPin={async () => {
+          const pin = prompt(`${editing.name} さんの初期PIN（数字4〜6桁）を入力してください。本人には個別に伝え、初回ログイン後に「自分の設定」で変更してもらいます。`);
+          if (pin === null) return;
+          if (!PIN_RE.test(pin)) { push('PINは数字4〜6桁です', 'warn'); return; }
+          await staffCol().doc(editing.id).update({ pinHash: await pinHash(editing.id, pin), pinSetAt: Date.now(), pinByAdmin: true });
+          push(`${editing.name} さんの初期PINを設定しました`, 'success'); setEditing(null);
+        }}
         onResetPin={async () => { if (!confirm(`${editing.name} さんのPINをリセットしますか？ 次回ログイン時に新しいPINを設定してもらいます`)) return; await staffCol().doc(editing.id).update({ pinHash: FV.delete() }); push('PINをリセットしました', 'success'); setEditing(null); }}
         hasHistory={editing !== 'new' && Object.values(months).some(m => m?.cells?.[editing.id] && Object.keys(m.cells[editing.id]).length)}
         onDelete={async () => {
@@ -1364,7 +1371,7 @@ function ProfileModal({ me, onClose, push }) {
     </div>
   );
 }
-function StaffModal({ init, isSelf, lastAdmin, onSave, onClose, onDelete, hasHistory, onResetPin }) {
+function StaffModal({ init, isSelf, lastAdmin, onSave, onClose, onDelete, hasHistory, onResetPin, onSetPin }) {
   const [f, setF] = useState(init);
   const up = (k, v) => setF(x => ({ ...x, [k]: v }));
   return (
@@ -1387,6 +1394,7 @@ function StaffModal({ init, isSelf, lastAdmin, onSave, onClose, onDelete, hasHis
         </div>
         <div className="toolbar">
           {init.id && init.pinHash && <button className="btn sm" onClick={onResetPin}>PINをリセット</button>}
+          {init.id && !isSelf && <button className="btn sm" onClick={onSetPin}>初期PINを設定</button>}
           {init.id && !isSelf && <button className="btn sm danger" onClick={onDelete}>この人を削除</button>}
           <div className="grow" />
           <button className="btn" onClick={onClose}>キャンセル</button>

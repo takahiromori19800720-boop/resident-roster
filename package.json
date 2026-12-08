@@ -1,0 +1,17 @@
+{
+  "name": "resident-roster",
+  "private": true,
+  "version": "1.0.0",
+  "description": "長崎医療センター 総合診療科 レジデント勤務表（GitHub Pages + Firebase）",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev/make-dev-page.mjs && serve -l 5500 .",
+    "check": "node dev/check.mjs",
+    "dev:page": "node dev/make-dev-page.mjs"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.24.7",
+    "@babel/preset-react": "^7.24.7",
+    "serve": "^14.2.3"
+  }
+}
