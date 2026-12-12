@@ -790,7 +790,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
                     {isAdmin
                       ? <Fragment>
                           <select value={teamOf(months, ym, s.id)} onChange={e => actions.setTeam(s.id, e.target.value)} aria-label="チーム">
-                            <option value="">チーム</option>{['A', 'B', 'C', 'D'].map(t => <option key={t} value={t}>{t}</option>)}
+                            <option value="">チーム</option>{['A', 'B', 'C', 'D', 'E', 'F'].map(t => <option key={t} value={t}>{t}</option>)}
                           </select>
                           <label title="スタッフ枠リーダー（平日当番免除）" style={{ marginLeft: 4 }}><input type="checkbox" checked={isLeader(months, ym, s.id)} onChange={e => actions.setLeader(s.id, e.target.checked)} style={{ verticalAlign: 'middle', margin: 0 }} />L</label>
                         </Fragment>

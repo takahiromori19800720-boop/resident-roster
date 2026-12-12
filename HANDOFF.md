@@ -81,7 +81,7 @@ dev/
 | `cells` | `{ [staffId]: { [day: '1'..'31']: code } }` | その日の割当コード（下記）。空は未割当 |
 | `ng` | `{ [staffId]: { [day]: true } }` | ✖ 入れない日（本人入力） |
 | `wish` | `{ [staffId]: { [day]: true } }` | ◎ とても希望（本人入力）。無印は ○ 可 |
-| `teams` | `{ [staffId]: 'A'\|'B'\|'C'\|'D' }` | チーム（週末①②は別チーム） |
+| `teams` | `{ [staffId]: 'A'\|'B'\|'C'\|'D'\|'E'\|'F' }` | チーム（週末①②は別チーム） |
 | `leaders` | `{ [staffId]: true }` | スタッフ枠リーダー（平日当番免除） |
 | `special` | `{ [satKey: 'YYYY-MM-DD']: bool }` | 週末ブロックを別枠にする手動上書き（未定義なら GW/SW/年末年始を自動判定） |
 | `submitted` | `{ [staffId]: timestamp }` | 「この月の入力を完了する」を押した人 |
