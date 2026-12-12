@@ -62,6 +62,7 @@ dev/
 | `role` | `'admin'` / `'staff'` | 管理者権限 |
 | `status` | `'active'` / `'inactive'` | 退職・非表示は `inactive`（履歴は残る） |
 | `noDuty` | bool | 当番対象外（指導医・管理者など）。候補・表示から外れる |
+| `extOnly` | bool | 外勤のみ。勤務表には残るが、週末当番・平日オンコール・祝日当番の候補から外れる。中澤・浦上・記念は対象のまま |
 | `omura` | bool | みどりグループ希望（大村市在住者のみ）。週末①（`MIDORI` スロット）の候補条件 |
 | `urakami` | bool | 浦上病院希望。**未定義は希望ありとして扱う**（`wantsUrakami`） |
 | `ueda` | bool | 上田記念クリニック希望（第1土曜 AM の候補条件） |
