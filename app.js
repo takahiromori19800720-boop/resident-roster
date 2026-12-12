@@ -33,11 +33,11 @@ const CODES = {
   tochoku:  { label: '当直',   group: 'fixed', note: '当直（当直表より）' },
   ake:      { label: '明け',   group: 'fixed', note: '当直明け' },
   yakan:    { label: '夜間初期', group: 'fixed', note: '夜間急患センター（翌日も勤務）' },
-  gsapo:    { label: '準夜',   group: 'fixed', note: '準夜勤（外来サポート・翌日も勤務）' },
+  gsapo:    { label: '外サポ', group: 'fixed', note: '外来サポート（翌日も勤務）' },
 };
 const SELF_CODES = ['tochoku', 'yakan', 'gsapo'];   // 各自が入力する病院勤務（外来期間はマイ予定の外来モードで入力）
 const DUTY_CODES = ['toban', 'w1', 'w2', 'h1', 'h2', 'nakazawa', 'urakami', 'kinen'];
-const codeLabel = (c) => (c === 'junya' ? '準夜' : CODES[c]?.label || c);
+const codeLabel = (c) => (c === 'junya' ? '外サポ' : CODES[c]?.label || c);
 const MIDORI = RULES.midoriSlot === 'w2' ? 'w2' : 'w1';
 const OTHER_W = MIDORI === 'w1' ? 'w2' : 'w1';
 const MIDORI_H = MIDORI === 'w1' ? 'h1' : 'h2';               // 祝日のみどり兼任スロット
@@ -747,7 +747,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
     if (isPastDeadline(ym, months)) { push(`締切（${fmtMd(deadlineOf(ym, months))}）を過ぎています。変更は管理者に依頼してください`, 'warn'); return; }
     if (confirmed) { push('この月は確定済みです。変更は管理者に連絡してください', 'warn'); return; }
     const c = getCode(months, k, s.id);
-    if (c && !SELF_CODES.includes(c) && c !== 'ake') { push(`${codeLabel(c)} が入っている日は変更できません（管理者に連絡）`, 'warn'); return; }
+    if (c && c !== 'gairai' && !SELF_CODES.includes(c) && c !== 'ake') { push(`${codeLabel(c)} が入っている日は変更できません（管理者に連絡）`, 'warn'); return; }
     setPicker({ sid: s.id, k });
   };
 
@@ -776,7 +776,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
           <button className={`btn sm ${confirmed ? '' : 'primary'}`} onClick={() => actions.setConfirmed(!confirmed)}>{confirmed ? '確定を解除' : 'この月を確定'}</button>
         </Fragment>}
       </div>
-      {!isAdmin && <p className="note">自分の行をタップして <span className="ng">✖</span>（入れない日）と、病院から指定された 当直・準夜・夜間初期・外サポ を入力してください（当直の翌日は自動で「明け」になります）。締切は {fmtMd(deadlineOf(ym, months))} です。</p>}
+      {!isAdmin && <p className="note">自分の行をタップして <span className="ng">✖</span>（入れない日）と、病院から指定された 当直・夜間初期・外サポ を入力してください（当直の翌日は自動で「明け」になります）。外来の日にも✖を付けられます。締切は {fmtMd(deadlineOf(ym, months))} です。</p>}
       {isAdmin && rangeMode && <p className="note">同じ人の行で始点 → 終点の順にクリックすると、その期間が「外来」になります。</p>}
 
       <div className="gridwrap">
@@ -824,7 +824,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
                     <td key={k} onClick={() => editable && onCell(s, k)}
                       className={`cell ${dow === 6 ? 'sat' : ''} ${dow === 0 ? 'sun' : ''} ${hol ? 'hol' : ''} ${editable ? 'editable' : ''} ${v === 'error' ? 'viol' : v === 'warn' ? 'warnm' : ''} ${code && ng ? 'ngover' : ''} ${picking ? 'picking' : ''}`}
                       title={code && ng ? `${codeLabel(code)}（✖の日）` : ''}>
-                      {code ? <CodeChip code={code} small={codeLabel(code).length > 3} /> : ng ? <span className="ng">✖</span> : wish ? <span className="wish">◎</span> : null}
+                      {code ? <Fragment><CodeChip code={code} small={codeLabel(code).length > 3} />{ng && <span className="ng" style={{ fontSize: 10, marginLeft: 1 }}>✖</span>}</Fragment> : ng ? <span className="ng">✖</span> : wish ? <span className="wish">◎</span> : null}
                     </td>
                   );
                 })}
@@ -849,7 +849,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
             <div className="modal" onClick={e => e.stopPropagation()}>
               <h3>{s.name}　{fmtMd(k)}{holidayName(k) ? `　${holidayName(k)}` : ''}</h3>
               <div className="muted">現在: {code ? codeLabel(code) : ng ? '✖ 入れない日' : '空欄'}{code && ng ? '（✖の日に割当済み）' : ''}</div>
-              {!isAdmin && <div className="muted">当直を入れると翌日は自動で「明け」になります（明けの日は当番なし）。外サポ・夜間初期・準夜は翌日も通常勤務です。</div>}
+              {!isAdmin && <div className="muted">当直を入れると翌日は自動で「明け」になります（明けの日は当番なし）。外サポ・夜間初期は翌日も通常勤務です。外来の日にも✖を付けられます。</div>}
               {groups.map(([g, cs]) => (
                 <div key={g}>
                   <div className="muted" style={{ marginTop: 8 }}>{g}</div>
@@ -1100,19 +1100,19 @@ function MyPanel({ ym, setYm, months, staff, user, actions, push }) {
   while (cellsArr.length % 7) cellsArr.push(null);
   const weeks = []; for (let i = 0; i < cellsArr.length; i += 7) weeks.push(cellsArr.slice(i, i + 7));
 
-  // その日の状態：割当済 / 病院勤務・外来（入れない） / 木曜当直の週末（入れない） / 自由（○◎✖）
+  // その日の状態：割当済 / 病院勤務（入れない） / 外来（○◎✖も付けられる） / 木曜当直の週末 / 自由
   const stateOf = (k) => {
     const code = getCode(months, k, me.id);
+    const pref = isNg(months, k, me.id) ? 'ng' : isWish(months, k, me.id) ? 'wish' : 'ok';
     if (DUTY_CODES.includes(code)) return { kind: 'assigned', code };
+    if (code === 'gairai') return { kind: 'gairai', code, pref };
     if (code) return { kind: 'blocked', code };
     const dow = dowOfKey(k);
     if (dow >= 5 || dow === 0) { const fri = keyPlus(k, dow === 0 ? -2 : dow === 6 ? -1 : 0); if (tochokuBefore(months, fri, me.id)) return { kind: 'blocked', code: null, why: '木曜当直' }; }
-    if (isNg(months, k, me.id)) return { kind: 'free', pref: 'ng' };
-    if (isWish(months, k, me.id)) return { kind: 'free', pref: 'wish' };
-    return { kind: 'free', pref: 'ok' };
+    return { kind: 'free', pref };
   };
-  const freeKeys = keys.filter(k => stateOf(k).kind === 'free');
-  const ngCount = freeKeys.filter(k => stateOf(k).pref === 'ng').length, wishCount = freeKeys.filter(k => stateOf(k).pref === 'wish').length;
+  const prefKeys = keys.filter(k => { const st = stateOf(k); return st.kind === 'free' || st.kind === 'gairai'; });
+  const ngCount = prefKeys.filter(k => stateOf(k).pref === 'ng').length, wishCount = prefKeys.filter(k => stateOf(k).pref === 'wish').length;
   const gairaiCount = keys.filter(k => getCode(months, k, me.id) === 'gairai').length;
   const mine = keys.filter(k => DUTY_CODES.includes(getCode(months, k, me.id))).map(k => ({ k, code: getCode(months, k, me.id) }));
 
@@ -1134,8 +1134,8 @@ function MyPanel({ ym, setYm, months, staff, user, actions, push }) {
     }
     if (st.kind === 'assigned') { push(`${codeLabel(st.code)} が割り当てられている日です。変更は管理者に連絡してください`, 'warn'); return; }
     if (mode === 'fixed') { setPicker(k); return; }
-    // 希望モード：○ → ◎ → ✖ → ○
-    if (st.kind === 'blocked') { push(st.why ? `${st.why}のため、この週末の当番には入れません` : `${codeLabel(st.code)} の日です。外して希望を入れる場合は「病院勤務」で消去してください`, 'info'); return; }
+    // 希望モード：○ → ◎ → ✖ → ○（外来の日も、浦上・中澤の判断用に✖を付けられる）
+    if (st.kind === 'blocked') { push(st.why ? `${st.why}のため、この週末の当番には入れません` : `${codeLabel(st.code)} の日です。外して希望を入れる場合は「当直・夜間初期・外サポ」で消去してください`, 'info'); return; }
     if (confirmed) push('この月は確定済みです。変更は管理者に連絡してください', 'warn');
     if (st.pref === 'ok') await actions.toggleWish(k, me.id);
     else if (st.pref === 'wish') await actions.toggleNg(k, me.id);    // toggleNg は ◎ を外して ✖ にする
@@ -1159,12 +1159,12 @@ function MyPanel({ ym, setYm, months, staff, user, actions, push }) {
       <div className="toolbar" style={{ gap: 6 }}>
         <span className="muted">入力するもの：</span>
         {modeBtn('gairai', `1. 外来期間${gairaiCount ? `（${gairaiCount}日）` : ''}`)}
-        {modeBtn('fixed', '2. 当直・夜間初期・準夜')}
+        {modeBtn('fixed', '2. 当直・夜間初期・外サポ')}
         {modeBtn('pref', `3. 当番の希望（◎${wishCount}・✖${ngCount}）`)}
       </div>
       {mode === 'gairai' && <p className="note">{anchor ? `始点 ${fmtMd(anchor)} を選びました。終点の日をタップしてください。` : '外来チームの期間を入れます。始まりの日 → 終わりの日の順にタップしてください（外来の日から始めると、その期間の外来を消します）。'}</p>}
-      {mode === 'fixed' && <p className="note">病院から指定された 当直・夜間初期（夜間急患センター）・準夜 の日をタップして入れてください。当直を入れると翌日は自動で「明け」になります。</p>}
-      {mode === 'pref' && <p className="note">残った日が当番に入れる日です。すべて <span className="wish">○</span>（可）が初期値で、タップするたびに <span className="wish">◎</span>（とても希望）→ <span className="ng">✖</span>（できない）→ <span className="wish">○</span> と切り替わります。</p>}
+      {mode === 'fixed' && <p className="note">病院から指定された 当直・夜間初期（夜間急患センター）・外サポ の日をタップして入れてください。当直を入れると翌日は自動で「明け」になります。</p>}
+      {mode === 'pref' && <p className="note">残った日が当番に入れる日です。すべて <span className="wish">○</span>（可）が初期値で、タップするたびに <span className="wish">◎</span>（とても希望）→ <span className="ng">✖</span>（できない）→ <span className="wish">○</span> と切り替わります。外来の日も同じように✖を付けられます（浦上・中澤の候補から外れます）。</p>}
 
       <div className="mycal">
         {['日', '月', '火', '水', '木', '金', '土'].map((d, i) => <div key={d} className={`myhead ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}`}>{d}</div>)}
@@ -1172,7 +1172,7 @@ function MyPanel({ ym, setYm, months, staff, user, actions, push }) {
           if (!k) return <div key={`${wi}-${i}`} className="myday empty" />;
           const st = stateOf(k);
           const hol = holidayName(k), dow = dowOfKey(k);
-          const cls = ['myday', dow === 0 || hol ? 'sun' : dow === 6 ? 'sat' : '', st.kind === 'blocked' ? 'is-blocked' : '', st.kind === 'assigned' ? 'is-assigned' : '',
+          const cls = ['myday', dow === 0 || hol ? 'sun' : dow === 6 ? 'sat' : '', st.kind === 'blocked' || st.kind === 'gairai' ? 'is-blocked' : '', st.kind === 'assigned' ? 'is-assigned' : '',
             st.pref === 'ng' ? 'is-ng' : '', st.pref === 'wish' ? 'is-wish' : '', (anchor === k || picker === k) ? 'picking' : ''].join(' ');
           return (
             <button key={k} className={cls} onClick={() => onDay(k)}>
@@ -1180,6 +1180,7 @@ function MyPanel({ ym, setYm, months, staff, user, actions, push }) {
               <div className="mybody">
                 {st.kind === 'assigned' && <Fragment><CodeChip code={st.code} small={codeLabel(st.code).length > 3} /><div className="muted" style={{ fontSize: 9 }}>割当済</div></Fragment>}
                 {st.kind === 'blocked' && (st.code ? <CodeChip code={st.code} small={codeLabel(st.code).length > 3} /> : <span className="muted" style={{ fontSize: 10 }}>{st.why}<br />週末×</span>)}
+                {st.kind === 'gairai' && <Fragment><CodeChip code="gairai" small />{st.pref === 'ng' ? <span className="ng mark">✖</span> : st.pref === 'wish' ? <span className="wish mark">◎</span> : null}</Fragment>}
                 {st.kind === 'free' && (st.pref === 'ng' ? <span className="ng mark">✖</span> : st.pref === 'wish' ? <span className="wish mark">◎</span> : <span className="ok mark">○</span>)}
               </div>
             </button>
@@ -1240,7 +1241,7 @@ function StatusPanel({ ym, setYm, months, staff }) {
       </div>
       {undone.length > 0 && <p className="note">未完了：{undone.map(r => r.s.name).join('・')}　（「何か入力あり」でも「入力完了」を押していない人は未完了です）</p>}
       <table className="list">
-        <thead><tr><th>氏名</th><th>入力完了</th><th style={{ textAlign: 'right' }}>外来</th><th style={{ textAlign: 'right' }}>当直・夜間初期・準夜</th><th style={{ textAlign: 'right' }}>◎ 希望</th><th style={{ textAlign: 'right' }}>✖ 不可</th><th>希望する外勤先</th></tr></thead>
+        <thead><tr><th>氏名</th><th>入力完了</th><th style={{ textAlign: 'right' }}>外来</th><th style={{ textAlign: 'right' }}>当直・夜間初期・外サポ</th><th style={{ textAlign: 'right' }}>◎ 希望</th><th style={{ textAlign: 'right' }}>✖ 不可</th><th>希望する外勤先</th></tr></thead>
         <tbody>
           {rows.map(r => (
             <tr key={r.s.id}>
