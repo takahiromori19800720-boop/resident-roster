@@ -66,6 +66,7 @@ dev/
 | `urakami` | bool | 浦上病院希望。**未定義は希望ありとして扱う**（`wantsUrakami`） |
 | `ueda` | bool | 上田記念クリニック希望（第1土曜 AM の候補条件） |
 | `startYm` / `endYm` | `'YYYY-MM'` or `''` | 在籍期間。外れた月は表示されない |
+| `leaveStartYm` / `leaveEndYm` | `'YYYY-MM'` or `''` | 一時的にシフトから外す期間（勤務移動・出産など）。削除や退職ではない。終了が空なら戻すまで外れる。自動下書きの候補から外れ、勤務表では「シフト外」と表示する |
 | `colorIndex` | number | アバター色と並び順 |
 | `pinHash` | string | PIN の SHA-256（`resident-roster:{id}:{pin}` をハッシュ）。無ければ未設定 |
 | `pinSetAt` / `pinByAdmin` | number / bool | PIN 設定時刻・管理者が仮 PIN を設定したか |

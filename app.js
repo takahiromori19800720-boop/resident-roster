@@ -171,13 +171,27 @@ const isBlockSpecial = (months, b) => {
 };
 
 const wantsUrakami = (s) => !!s && s.urakami !== false;     // 未設定は希望ありとして扱う
-const isStaffActiveIn = (s, ym) => {
+const isEnrolledIn = (s, ym) => {
   if (!s || s.status !== 'active' || s.noDuty) return false;
   if (s.startYm && ym < s.startYm) return false;
   if (s.endYm && ym > s.endYm) return false;
   return true;
 };
+/* 勤務移動・出産など。開始月だけ入れて終了が空なら、戻すまで外れる */
+const isOnLeave = (s, ym) => {
+  if (!isEnrolledIn(s, ym) || !s.leaveStartYm) return false;
+  if (ym < s.leaveStartYm) return false;
+  if (s.leaveEndYm && ym > s.leaveEndYm) return false;
+  return true;
+};
+const isStaffActiveIn = (s, ym) => isEnrolledIn(s, ym) && !isOnLeave(s, ym);
 const activeIn = (staff, ym) => staff.filter(s => isStaffActiveIn(s, ym));
+const listedIn = (staff, ym) => {
+  const on = [], off = [];
+  staff.forEach(s => { if (!isEnrolledIn(s, ym)) return; (isOnLeave(s, ym) ? off : on).push(s); });
+  return on.concat(off);
+};
+const leaveLabel = (s) => s?.leaveStartYm ? `シフト外 ${s.leaveStartYm}〜${s.leaveEndYm || ''}` : '';
 
 /* 人 sid が日 k に「その枠に入れる」か（枠 code 以外が入っていたら不可） */
 const cellFreeFor = (months, k, sid, code) => {
@@ -243,7 +257,7 @@ function validate(months, staff, yms) {
       add('error', b.satKey, c, `${fmtMd(b.satKey)} ${nameOf(a)} と ${nameOf(c)} が同じチーム（${teamOf(months, b.ym, a)}）です`);
     [['w1', a], ['w2', c]].forEach(([slot, sid]) => {
       if (!sid) return;
-      if (!isStaffActiveIn(byId[sid], b.ym)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は在籍期間外です`);
+      if (!isStaffActiveIn(byId[sid], b.ym)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は${isOnLeave(byId[sid], b.ym) ? 'シフト外の期間' : '在籍期間外'}です`);
       if (!special) b.days.forEach(k => {
         const code = getCode(months, k, sid);
         if (code !== slot) add('warn', k, sid, `${fmtMd(k)} ${nameOf(sid)} の${codeLabel(slot)}が3日そろっていません（${code ? codeLabel(code) : '空欄'}）`);
@@ -292,7 +306,7 @@ function validate(months, staff, yms) {
       if (tochokuBefore(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は前日当直（翌日は当番なし）`);
       if (isLeader(months, ym, sid)) add('warn', k, sid, `${fmtMd(k)} ${nameOf(sid)} はスタッフ枠リーダー（平日当番は免除）`);
       if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に当番が入っています`);
-      if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は在籍期間外です`);
+      if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
     });
     if (dow === 1 && !isHolidayKey(k)) {
       const nz = holdersOf(months, k, 'nakazawa', staff);
@@ -700,7 +714,7 @@ function PersonSelect({ value, onChange, people, statusOf, disabled, placeholder
 /* ───────── Grid (勤務表) ───────── */
 function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, push }) {
   const keys = monthKeys(ym);
-  const people = useMemo(() => activeIn(staff, ym), [staff, ym]);
+  const people = useMemo(() => listedIn(staff, ym), [staff, ym]);
   const md = months[ym] || {};
   const confirmed = !!md.confirmed;
   const [picker, setPicker] = useState(null);           // { sid, k }
@@ -745,7 +759,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
         <MonthNav ym={ym} setYm={setYm} />
         <span className={`pill ${confirmed ? 'ok' : ''}`}>{confirmed ? '確定' : '作成中'}</span>
         <span className="muted">提出締切 {fmtMd(deadlineOf(ym, months))}</span>
-        {isAdmin && (() => { const un = people.filter(s => !md.submitted?.[s.id]); return un.length
+        {isAdmin && (() => { const un = activeIn(staff, ym).filter(s => !md.submitted?.[s.id]); return un.length
           ? <span className="pill warn" title={un.map(s => s.name).join('、')}>未入力 {un.length}名：{un.map(s => s.name).join('・')}</span>
           : <span className="pill ok">全員入力済</span>; })()}
         {(errCount > 0 || warnCount > 0) && <span className={`pill ${errCount ? 'err' : 'warn'}`}>{errCount ? `違反 ${errCount}` : ''}{errCount && warnCount ? ' / ' : ''}{warnCount ? `注意 ${warnCount}` : ''}</span>}
@@ -783,9 +797,9 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
           </thead>
           <tbody>
             {people.map(s => (
-              <tr key={s.id} className={s.id === user.id ? 'me' : ''}>
+              <tr key={s.id} className={s.id === user.id ? 'me' : ''} style={isOnLeave(s, ym) ? { opacity: .55 } : undefined}>
                 <td className="namecol">
-                  <div className="nm">{s.name}</div>
+                  <div className="nm">{s.name}{isOnLeave(s, ym) && <span className="pill warn" style={{ marginLeft: 6 }}>シフト外</span>}</div>
                   <div className="tm">
                     {isAdmin
                       ? <Fragment>
@@ -878,6 +892,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
     const inG = gairaiAround(months, b.days[0], s.id, 1) && gairaiAround(months, b.days[2], s.id, 1);
     const ng = b.days.some(k => isNg(months, k, s.id));
     const parts = [];
+    if (isOnLeave(s, b.ym)) parts.push('シフト外');
     if (ng) parts.push('✖'); else if (b.days.some(k => isWish(months, k, s.id))) parts.push('◎希望'); if (inG) parts.push('外来'); else if (!free) parts.push('予定あり');
     if (slot === MIDORI && !s.omura) parts.push('みどり不可');
     if (teamOf(months, b.ym, s.id)) parts.push(`チーム${teamOf(months, b.ym, s.id)}`);
@@ -918,7 +933,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <tbody>
             {blocks.map(b => {
               const special = isBlockSpecial(months, b);
-              const people = activeIn(staff, b.ym);
+              const people = listedIn(staff, b.ym);
               const w1 = holdersOf(months, b.satKey, 'w1', staff)[0] || '';
               const w2 = holdersOf(months, b.satKey, 'w2', staff)[0] || '';
               const kin = holdersOf(months, b.satKey, 'kinen', staff)[0] || '';
@@ -964,13 +979,13 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
 /* ───────── 平日当番（1か月） ───────── */
 function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const keys = monthKeys(ym);
-  const people = useMemo(() => activeIn(staff, ym), [staff, ym]);
+  const people = useMemo(() => listedIn(staff, ym), [staff, ym]);
   const issues = useMemo(() => validate(months, staff, [ym]), [months, staff, ym]);
   const [busy, setBusy] = useState(false);
   const rows = keys.filter(k => isTobanDay(k) || (dowOfKey(k) === 1 && !isHolidayKey(k)));
   const dayIssues = (k) => issues.filter(i => i.level !== 'info' && i.key === k && ['toban', 'nakazawa'].some(c => i.msg.includes(codeLabel(c))));
-  const stTb = (k) => (s) => isNg(months, k, s.id) ? '✖' : isWish(months, k, s.id) ? '◎希望' : gairaiAround(months, k, s.id, 1) ? '外来' : (getCode(months, k, s.id) && getCode(months, k, s.id) !== 'toban') ? codeLabel(getCode(months, k, s.id)) : '';
-  const stNz = (k) => (s) => ['gairai', 'nakazawa'].includes(getCode(months, k, s.id)) ? '外来' : isNg(months, k, s.id) ? '✖' : '外来以外';
+  const stTb = (k) => (s) => isOnLeave(s, ym) ? 'シフト外' : isNg(months, k, s.id) ? '✖' : isWish(months, k, s.id) ? '◎希望' : gairaiAround(months, k, s.id, 1) ? '外来' : (getCode(months, k, s.id) && getCode(months, k, s.id) !== 'toban') ? codeLabel(getCode(months, k, s.id)) : '';
+  const stNz = (k) => (s) => isOnLeave(s, ym) ? 'シフト外' : ['gairai', 'nakazawa'].includes(getCode(months, k, s.id)) ? '外来' : isNg(months, k, s.id) ? '✖' : '外来以外';
   const doDraft = async () => {
     setBusy(true);
     try {
@@ -1051,7 +1066,7 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <thead><tr><th>日付</th><th>名称</th><th>①{MIDORI === 'w1' ? '（みどり）' : ''}／平日は当番</th><th>②{MIDORI === 'w2' ? '（みどり）' : ''}</th></tr></thead>
           <tbody>
             {items.map(it => {
-              const people = activeIn(staff, ymOfKey(it.k));
+              const people = listedIn(staff, ymOfKey(it.k));
               const [c1, c2] = it.codes;
               const v1 = holdersOf(months, it.k, c1, staff)[0] || '', v2 = holdersOf(months, it.k, c2, staff)[0] || '';
               return (
@@ -1246,8 +1261,9 @@ function StaffPanel({ staff, months, ym, user, isAdmin, push }) {
   const [editing, setEditing] = useState(null);   // staff object or 'new'
   const sorted = [...staff].sort((a, b) => (a.status === b.status ? 0 : a.status === 'active' ? -1 : 1) || (a.colorIndex ?? 0) - (b.colorIndex ?? 0));
   const save = async (data) => {
-    const rec = { name: data.name.trim(), email: (data.email || '').trim(), omura: !!data.omura, urakami: data.urakami !== false, ueda: !!data.ueda, noDuty: !!data.noDuty, startYm: data.startYm || '', endYm: data.endYm || '', role: data.role || 'staff', status: data.status || 'active' };
+    const rec = { name: data.name.trim(), email: (data.email || '').trim(), omura: !!data.omura, urakami: data.urakami !== false, ueda: !!data.ueda, noDuty: !!data.noDuty, startYm: data.startYm || '', endYm: data.endYm || '', leaveStartYm: data.leaveStartYm || '', leaveEndYm: data.leaveEndYm || '', role: data.role || 'staff', status: data.status || 'active' };
     if (!rec.name) { push('氏名を入力してください', 'warn'); return; }
+    if (rec.leaveStartYm && rec.leaveEndYm && rec.leaveEndYm < rec.leaveStartYm) { push('シフト外の終了は、開始と同じ月かそれより後にしてください', 'warn'); return; }
     if (data.id) await staffCol().doc(data.id).update(rec);
     else {
       const id = 'r' + Date.now().toString(36);
@@ -1284,7 +1300,7 @@ function StaffPanel({ staff, months, ym, user, isAdmin, push }) {
                 <td>{s.omura ? '○' : ''}</td>
                 <td>{s.ueda ? '○' : ''}</td>
                 <td>{s.pinHash ? <span className="pill ok">設定済</span> : <span className="pill">未設定</span>}</td>
-                <td className="muted">{s.noDuty ? '当番対象外' : `${s.startYm || '…'} 〜 ${s.endYm || '…'}`}{s.status !== 'active' ? '（退職）' : ''}</td>
+                <td className="muted">{s.noDuty ? '当番対象外' : `${s.startYm || '…'} 〜 ${s.endYm || '…'}`}{leaveLabel(s) ? <div>{leaveLabel(s)}</div> : null}{s.status !== 'active' ? '（退職）' : ''}</td>
                 <td className="muted">{teamOf(months, ym, s.id) || '—'}</td>
                 <td>{s.role === 'admin' ? <span className="pill ok">管理者</span> : ''}</td>
                 <td>{isAdmin && <button className="btn sm" onClick={() => setEditing(s)}>編集</button>}</td>
@@ -1293,7 +1309,7 @@ function StaffPanel({ staff, months, ym, user, isAdmin, push }) {
           </tbody>
         </table>
       </div>
-      <p className="muted" style={{ marginTop: 8 }}>チームの割当は勤務表の氏名欄（月ごと）で設定します。</p>
+      <p className="muted" style={{ marginTop: 8 }}>チームの割当は勤務表の氏名欄（月ごと）で設定します。勤務移動や出産などで一時的に外す人は、編集の「シフト外」に期間を入れてください。削除や退職にはしません。</p>
       {isAdmin && (
         <div className="section">
           <h2>管理者権限の移譲</h2>
@@ -1333,7 +1349,7 @@ function StaffPanel({ staff, months, ym, user, isAdmin, push }) {
           await staffCol().doc(s.id).delete();
           push(`${s.name} さんを削除しました`, 'success'); setEditing(null);
         }}
-        init={editing === 'new' ? { name: '', email: '', omura: false, urakami: true, ueda: false, noDuty: false, startYm: '', endYm: '', role: 'staff', status: 'active' } : editing}
+        init={editing === 'new' ? { name: '', email: '', omura: false, urakami: true, ueda: false, noDuty: false, startYm: '', endYm: '', leaveStartYm: '', leaveEndYm: '', role: 'staff', status: 'active' } : editing}
         isSelf={editing !== 'new' && editing.id === user.id} lastAdmin={editing !== 'new' && editing.role === 'admin' && admins <= 1}
         onSave={save} onClose={() => setEditing(null)} />}
     </div>
@@ -1388,6 +1404,11 @@ function StaffModal({ init, isSelf, lastAdmin, onSave, onClose, onDelete, hasHis
           <div className="field">在籍開始（年月）<input type="month" value={f.startYm || ''} onChange={e => up('startYm', e.target.value)} /></div>
           <div className="field">在籍終了（年月）<input type="month" value={f.endYm || ''} onChange={e => up('endYm', e.target.value)} /></div>
         </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="field">シフト外の開始<input type="month" value={f.leaveStartYm || ''} onChange={e => up('leaveStartYm', e.target.value)} /></div>
+          <div className="field">シフト外の終了<input type="month" value={f.leaveEndYm || ''} onChange={e => up('leaveEndYm', e.target.value)} /></div>
+        </div>
+        <p className="muted" style={{ marginTop: -4 }}>勤務移動や出産などの期間です。このあいだは自動下書きの候補から外れ、勤務表では薄く「シフト外」と出ます。終了を空にすると、戻すまで外れます。期間を過ぎると自動で戻ります。</p>
         <div className="checks" style={{ marginBottom: 10 }}>
           <label><input type="checkbox" checked={f.role === 'admin'} disabled={lastAdmin && isSelf} onChange={e => up('role', e.target.checked ? 'admin' : 'staff')} /> 管理者</label>
           <label><input type="checkbox" checked={f.status !== 'active'} disabled={isSelf} onChange={e => up('status', e.target.checked ? 'inactive' : 'active')} /> 退職・非表示</label>
@@ -1400,7 +1421,7 @@ function StaffModal({ init, isSelf, lastAdmin, onSave, onClose, onDelete, hasHis
           <button className="btn" onClick={onClose}>キャンセル</button>
           <button className="btn primary" onClick={() => onSave(f)}>保存</button>
         </div>
-        {init.id && !isSelf && <p className="muted" style={{ marginTop: 6 }}>削除は登録ミス用です。{hasHistory ? '過去の当番履歴があるので、通常は「退職・非表示」を使ってください（集計に残ります）。' : 'まだ当番履歴はありません。'}</p>}
+        {init.id && !isSelf && <p className="muted" style={{ marginTop: 6 }}>削除は登録ミス用です。一時的に外すときは「シフト外」の期間を使ってください。{hasHistory ? '退職のときは「退職・非表示」にすると、過去の当番は集計に残ります。' : 'まだ当番履歴はありません。'}</p>}
       </div>
     </div>
   );
