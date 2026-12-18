@@ -211,6 +211,52 @@ const gairaiAround = (months, k, sid, r = 1) => {
   for (let i = -r; i <= r; i++) if (getCode(months, keyPlus(k, i), sid) === 'gairai') return true;
   return false;
 };
+const GAIRAI_DUTY = ['toban', 'w1', 'w2', 'h1', 'h2'];
+const dayGap = (a, b) => Math.round((fromKey(b) - fromKey(a)) / 86400000);
+/* 外来の連続期間。月曜だけ空いている2週は1つの期間とみなす。週末当番で上書きされた日も、前後が外来なら期間に含める */
+function gairaiPeriods(months, sid) {
+  const yms = Object.keys(months || {}).sort();
+  if (!yms.length) return [];
+  const from = `${yms[0]}-01`, to = monthKeys(yms[yms.length - 1]).slice(-1)[0];
+  const marks = new Set();
+  for (let k = from; k <= to; k = keyPlus(k, 1)) if (getCode(months, k, sid) === 'gairai') marks.add(k);
+  for (let sat = from; sat <= to; sat = keyPlus(sat, 1)) {
+    if (dowOfKey(sat) !== 6) continue;
+    const days = [keyPlus(sat, -1), sat, keyPlus(sat, 1)];
+    const duty = days.some(d => GAIRAI_DUTY.includes(getCode(months, d, sid)));
+    const touch = days.some(d => getCode(months, d, sid) === 'gairai')
+      || getCode(months, keyPlus(days[0], -1), sid) === 'gairai'
+      || getCode(months, keyPlus(days[2], 1), sid) === 'gairai';
+    if (duty && touch) days.forEach(d => { if (d >= from && d <= to) marks.add(d); });
+  }
+  const periods = [];
+  [...marks].sort().forEach(k => {
+    const last = periods[periods.length - 1];
+    if (last && dayGap(last.end, k) <= 2) { if (k > last.end) last.end = k; }
+    else periods.push({ start: k, end: k });
+  });
+  return periods;
+}
+function overlappingSaturdays(p) {
+  const out = [];
+  for (let fri = keyPlus(p.start, -2); fri <= p.end; fri = keyPlus(fri, 1)) {
+    if (dowOfKey(fri) !== 5) continue;
+    const days = [fri, keyPlus(fri, 1), keyPlus(fri, 2)];
+    if (days.some(x => x >= p.start && x <= p.end)) out.push(days[1]);
+  }
+  return out;
+}
+/* 外来2週間などの真ん中の週末だけ不可。最初と最後の週末は当番に入れる */
+const gairaiWeekendMiddle = (months, b, sid) => gairaiPeriods(months, sid).some(p => {
+  const sats = overlappingSaturdays(p);
+  const i = sats.indexOf(b.satKey);
+  return i > 0 && i < sats.length - 1;
+});
+const weekendCellFree = (months, k, sid, code) => {
+  const c = getCode(months, k, sid);
+  return (!c || c === code || c === 'gairai') && !isNg(months, k, sid);
+};
+const restoredDutyCode = (months, k, sid) => gairaiPeriods(months, sid).some(p => k >= p.start && k <= p.end) ? 'gairai' : null;
 
 /* ───────── Counts (年度: 4月〜3月) ───────── */
 function countsFor(months, staff, fy) {
@@ -272,8 +318,8 @@ function validate(months, staff, yms) {
         if (code !== slot) add('warn', k, sid, `${fmtMd(k)} ${nameOf(sid)} の${codeLabel(slot)}が3日そろっていません（${code ? codeLabel(code) : '空欄'}）`);
         if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に${codeLabel(slot)}が入っています`);
       });
-      if (gairaiAround(months, b.days[0], sid, 1) && gairaiAround(months, b.days[2], sid, 1))
-        add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来期間中です`);
+      if (gairaiWeekendMiddle(months, b, sid))
+        add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来期間の中日です`);
       if (tochokuBefore(months, b.days[0], sid)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は木曜当直（金曜の申し送りがあるため週末当番不可）`);
       if (prevPair && prevPair.has(sid)) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は2週連続の週末当番です`);
     });
@@ -367,8 +413,10 @@ function draftWeekends(months, staff, startYm, count) {
   const rangeCount = Object.fromEntries(staff.map(s => [s.id, 0]));
   const release = (k, sid) => {
     const y = ymOfKey(k), d = String(dayOfKey(k));
-    if (local[y]?.cells?.[sid]) delete local[y].cells[sid][d];
-    entries.push({ ym: y, sid, d: Number(d), code: null });
+    const back = restoredDutyCode(local, k, sid);
+    if (!local[y]) local[y] = {}; if (!local[y].cells) local[y].cells = {}; if (!local[y].cells[sid]) local[y].cells[sid] = {};
+    if (back) local[y].cells[sid][d] = back; else delete local[y].cells[sid][d];
+    entries.push({ ym: y, sid, d: Number(d), code: back });
   };
   const blocks = weekendBlocks(startYm, count);
   blocks.forEach(b => {
@@ -387,9 +435,9 @@ function draftWeekends(months, staff, startYm, count) {
     if (isBlockSpecial(local, b)) { prevPair = new Set([...holdersOf(local, b.satKey, 'w1', staff), ...holdersOf(local, b.satKey, 'w2', staff)]); return; }
     const cur = { w1: holdersOf(local, b.satKey, 'w1', staff)[0], w2: holdersOf(local, b.satKey, 'w2', staff)[0] };
     const pool = activeIn(staff, b.ym);
-    const eligible = (sid, slot) => b.days.every(k => cellFreeFor(local, k, sid, slot)) &&
+    const eligible = (sid, slot) => b.days.every(k => weekendCellFree(local, k, sid, slot)) &&
       !tochokuBefore(local, b.days[0], sid) &&
-      !(gairaiAround(local, b.days[0], sid, 1) && gairaiAround(local, b.days[2], sid, 1));
+      !gairaiWeekendMiddle(local, b, sid);
     const score = (sid) => (counts[sid]?.w || 0) + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
     const pick = (cands) => shuffle(cands).sort((x, y) => score(x) - score(y))[0];
 
@@ -554,7 +602,7 @@ async function toggleSlotLock(months, keys, sid, code) {
 function entriesAssignDay(months, staff, k, code, sid) {
   const ym = ymOfKey(k), d = dayOfKey(k);
   const out = [];
-  holdersOf(months, k, code, staff).forEach(h => { if (h !== sid) out.push({ ym, sid: h, d, code: null }); });
+  holdersOf(months, k, code, staff).forEach(h => { if (h !== sid) out.push({ ym, sid: h, d, code: restoredDutyCode(months, k, h) }); });
   if (sid && getCode(months, k, sid) !== code) out.push({ ym, sid, d, code });
   return out;
 }
@@ -570,7 +618,7 @@ function entriesClearCodes(months, staff, keys, codes, draftsOnly) {
     const c = getCode(months, k, s.id);
     if (!codes.includes(c)) return;
     if (draftsOnly && isLocked(months, k, s.id)) return;
-    out.push({ ym: ymOfKey(k), sid: s.id, d: dayOfKey(k), code: null });
+    out.push({ ym: ymOfKey(k), sid: s.id, d: dayOfKey(k), code: restoredDutyCode(months, k, s.id) });
   }));
   return out;
 }
@@ -1037,8 +1085,8 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
     await unlockEntries(e);
   };
   const statusFor = (b, slot) => (s) => {
-    const free = b.days.every(k => cellFreeFor(months, k, s.id, slot));
-    const inG = gairaiAround(months, b.days[0], s.id, 1) && gairaiAround(months, b.days[2], s.id, 1);
+    const free = b.days.every(k => weekendCellFree(months, k, s.id, slot));
+    const inG = gairaiWeekendMiddle(months, b, s.id);
     const ng = b.days.some(k => isNg(months, k, s.id));
     const parts = [];
     if (isOnLeave(s, b.ym)) parts.push('シフト外');
@@ -1093,7 +1141,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。自動下書きは、2週連続を先に避け、その次に別チームを選びます。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選びます。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
@@ -1779,10 +1827,11 @@ function App() {
     setCell: async (k, sid, code) => {
       const y = ymOfKey(k), d = dayOfKey(k);
       const prev = getCode(months, k, sid);
-      let entries = [{ ym: y, sid, d, code }];
+      const cleared = !code && GAIRAI_DUTY.includes(prev) ? restoredDutyCode(months, k, sid) : code;
+      let entries = [{ ym: y, sid, d, code: cleared }];
       // 1人枠の当番類は他の人から外す
       if (code && ['toban', 'w1', 'w2', 'h1', 'h2', 'nakazawa', 'kinen', 'urakami'].includes(code))
-        entries = entries.concat(holdersOf(months, k, code, staff).filter(h => h !== sid).map(h => ({ ym: y, sid: h, d, code: null })));
+        entries = entries.concat(holdersOf(months, k, code, staff).filter(h => h !== sid).map(h => ({ ym: y, sid: h, d, code: restoredDutyCode(months, k, h) })));
       // 当直 → 翌日を自動で「明け」に（空欄のときだけ）／当直を外したら翌日の明けも外す
       const next = keyPlus(k, 1);
       if (code === 'tochoku' && !getCode(months, next, sid)) entries.push({ ym: ymOfKey(next), sid, d: dayOfKey(next), code: 'ake' });
