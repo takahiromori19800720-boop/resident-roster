@@ -174,6 +174,19 @@ const isBlockSpecial = (months, b) => {
   const ov = months[b.ym]?.special?.[b.satKey];
   return ov === undefined ? !!b.specialAuto : !!ov;
 };
+function blockOfDay(k) {
+  const w = dowOfKey(k);
+  if (w !== 5 && w !== 6 && w !== 0) return null;
+  const sat = w === 6 ? k : w === 5 ? keyPlus(k, 1) : keyPlus(k, -1);
+  const days = [keyPlus(sat, -1), sat, keyPlus(sat, 1)];
+  return { satKey: sat, ym: ymOfKey(sat), days, specialAuto: days.map(specialNameOf).find(Boolean) || null };
+}
+/* 祝日・連休・年末年始は週末②を複数人にできる。通常の週末は1人 */
+function allowsMultiW2(months, k) {
+  if (specialNameOf(k)) return true;
+  const b = blockOfDay(k);
+  return !!(b && isBlockSpecial(months, b));
+}
 
 const wantsUrakami = (s) => !!s && s.urakami !== false;     // 未設定は希望ありとして扱う
 const isExtOnly = (s) => !!s?.extOnly;                      // 外勤のみ（週末当番・オンコール・祝日当番には入らない）
@@ -298,19 +311,20 @@ function validate(months, staff, yms) {
     const w1 = holdersOf(months, b.satKey, 'w1', staff);
     const w2 = holdersOf(months, b.satKey, 'w2', staff);
     if (w1.length > 1) add('error', b.satKey, null, `${fmtMd(b.satKey)} 週末①が複数人に入っています`);
-    if (w2.length > 1) add('error', b.satKey, null, `${fmtMd(b.satKey)} 週末②が複数人に入っています`);
+    if (w2.length > 1 && !special) add('error', b.satKey, null, `${fmtMd(b.satKey)} 週末②が複数人に入っています`);
     if (!special) {
       if (!w1.length) add('info', b.satKey, null, `${fmtMd(b.satKey)} 週末① 未割当`);
       if (!w2.length) add('info', b.satKey, null, `${fmtMd(b.satKey)} 週末② 未割当`);
     }
-    const a = w1[0], c = w2[0];
-    if (a && c && a === c) add('error', b.satKey, a, `${fmtMd(b.satKey)} ${nameOf(a)} が週末①②の両方に入っています`);
-    const midori = MIDORI === 'w1' ? a : c;
+    const a = w1[0];
+    w2.forEach(c => { if (a && a === c) add('error', b.satKey, a, `${fmtMd(b.satKey)} ${nameOf(a)} が週末①②の両方に入っています`); });
+    const midori = MIDORI === 'w1' ? a : w2[0];
     if (midori && !byId[midori]?.omura) add('error', b.satKey, midori, `${fmtMd(b.satKey)} ${nameOf(midori)} はみどりグループ希望ではありません（${codeLabel(MIDORI)}はみどり兼任・大村市在住者）`);
-    if (a && c && teamOf(months, b.ym, a) && teamOf(months, b.ym, a) === teamOf(months, b.ym, c))
-      add('error', b.satKey, c, `${fmtMd(b.satKey)} ${nameOf(a)} と ${nameOf(c)} が同じチーム（${teamOf(months, b.ym, a)}）です`);
-    [['w1', a], ['w2', c]].forEach(([slot, sid]) => {
-      if (!sid) return;
+    w2.forEach(c => {
+      if (a && teamOf(months, b.ym, a) && teamOf(months, b.ym, a) === teamOf(months, b.ym, c))
+        add('error', b.satKey, c, `${fmtMd(b.satKey)} ${nameOf(a)} と ${nameOf(c)} が同じチーム（${teamOf(months, b.ym, a)}）です`);
+    });
+    [['w1', w1], ['w2', w2]].forEach(([slot, ids]) => ids.forEach(sid => {
       if (!isStaffActiveIn(byId[sid], b.ym)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は${isOnLeave(byId[sid], b.ym) ? 'シフト外の期間' : '在籍期間外'}です`);
       if (isExtOnly(byId[sid])) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外勤のみです（週末当番の対象外）`);
       if (!special) b.days.forEach(k => {
@@ -322,11 +336,11 @@ function validate(months, staff, yms) {
         add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来期間の中日です`);
       if (tochokuBefore(months, b.days[0], sid)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は木曜当直（金曜の申し送りがあるため週末当番不可）`);
       if (prevPair && prevPair.has(sid)) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は2週連続の週末当番です`);
-    });
+    }));
     // 記念 (第1土曜)
     const kin = holdersOf(months, b.satKey, 'kinen', staff);
     kin.forEach(sid => {
-      if (sid === a || sid === c) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} が記念と週末当番の両方に入っています`);
+      if (w1.includes(sid) || w2.includes(sid)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} が記念と週末当番の両方に入っています`);
       if (!byId[sid]?.ueda) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は上田記念の希望者ではありません`);
       if (!b.isFirstSat) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} 記念は第1土曜のみです`);
     });
@@ -353,7 +367,8 @@ function validate(months, staff, yms) {
     const dow = dowOfKey(k);
     const special = specialNameOf(k);
     const tb = holdersOf(months, k, 'toban', staff);
-    if (isTobanDay(k) && !tb.length) add('info', k, null, `${fmtMd(k)} 当番 未割当${isSpecialWeekday(k) ? `（別枠: ${specialNameOf(k)}・祝日・連休画面で個別設定）` : ''}`);
+    if (isTobanDay(k) && !tb.length && !(isSpecialWeekday(k) && (holdersOf(months, k, 'w1', staff).length || holdersOf(months, k, 'w2', staff).length)))
+      add('info', k, null, `${fmtMd(k)} 当番 未割当${isSpecialWeekday(k) ? `（別枠: ${specialNameOf(k)}・祝日・連休画面で個別設定）` : ''}`);
     if (tb.length > 1) add('error', k, null, `${fmtMd(k)} 当番が複数人に入っています`);
     tb.forEach(sid => {
       if (!isTobanDay(k)) add('warn', k, sid, `${fmtMd(k)} 平日当番は月〜木のみです（${nameOf(sid)}）`);
@@ -375,16 +390,31 @@ function validate(months, staff, yms) {
       const h1 = holdersOf(months, k, 'h1', staff), h2 = holdersOf(months, k, 'h2', staff);
       if (!h1.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日① 未割当${special ? `（別枠: ${special}）` : ''}`);
       if (RULES.holidaySlots >= 2 && !h2.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日② 未割当${special ? `（別枠: ${special}）` : ''}`);
-      if (h1[0] && h2[0] && h1[0] === h2[0]) add('error', k, h1[0], `${fmtMd(k)} ${nameOf(h1[0])} が祝日①②の両方に入っています`);
+      if (h1.length > 1) add('error', k, null, `${fmtMd(k)} 祝日①が複数人に入っています`);
+      h2.forEach(sid => { if (h1.includes(sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} が祝日①②の両方に入っています`); });
       const hm = (MIDORI_H === 'h1' ? h1 : h2)[0];
       if (hm && !byId[hm]?.omura) add('error', k, hm, `${fmtMd(k)} ${nameOf(hm)} は大村在住ではありません（祝日${codeLabel(MIDORI_H).slice(-1)}はみどり兼任）`);
       [...h1, ...h2].forEach(sid => {
+        if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
         if (isExtOnly(byId[sid])) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外勤のみです（祝日当番の対象外）`);
         if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に祝日当番が入っています`);
         if (gairaiAround(months, k, sid, 1)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来期間中です（祝日当番）`);
       });
     } else {
       [...holdersOf(months, k, 'h1', staff), ...holdersOf(months, k, 'h2', staff)].forEach(sid => add('warn', k, sid, `${fmtMd(k)} 祝日当番が祝日以外に入っています（${nameOf(sid)}）`));
+    }
+    if (isSpecialWeekday(k)) {
+      const sw1 = holdersOf(months, k, 'w1', staff), sw2 = holdersOf(months, k, 'w2', staff);
+      if (sw1.length > 1) add('error', k, null, `${fmtMd(k)} 週末①が複数人に入っています`);
+      sw2.forEach(sid => { if (sw1.includes(sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} が週末①②の両方に入っています`); });
+      const sm = (MIDORI === 'w1' ? sw1 : sw2)[0];
+      if (sm && !byId[sm]?.omura) add('error', k, sm, `${fmtMd(k)} ${nameOf(sm)} はみどりグループ希望ではありません（${codeLabel(MIDORI)}はみどり兼任・大村市在住者）`);
+      [...sw1, ...sw2].forEach(sid => {
+        if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
+        if (isExtOnly(byId[sid])) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外勤のみです（週末当番の対象外）`);
+        if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に${codeLabel(getCode(months, k, sid))}が入っています`);
+        if (gairaiAround(months, k, sid, 1)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来期間中です（週末当番）`);
+      });
     }
     // ✖ に何か入っている（当番類以外）
     staff.forEach(s => {
@@ -616,6 +646,13 @@ function entriesAssignBlock(months, staff, block, slot, sid) {
   block.days.forEach(k => { out = out.concat(entriesAssignDay(months, staff, k, slot, sid)); });
   return out;
 }
+function entriesAddDay(months, k, code, sid) {
+  if (!sid || getCode(months, k, sid) === code) return [];
+  return [{ ym: ymOfKey(k), sid, d: dayOfKey(k), code }];
+}
+function entriesRemoveDay(months, k, sid) {
+  return [{ ym: ymOfKey(k), sid, d: dayOfKey(k), code: restoredDutyCode(months, k, sid) }];
+}
 /* 範囲の当番類（下書き）を消す */
 function entriesClearCodes(months, staff, keys, codes, draftsOnly) {
   const out = [];
@@ -637,7 +674,8 @@ function exportTobanSheet(ym, months, staff) {
     const dow = dowOfKey(k);
     if (isWeekdayHoliday(k)) return [nm(k, 'h1'), nm(k, 'h2')].filter(Boolean).join('/');
     if (dow === 5 || dow === 6 || dow === 0) return [nm(k, 'w1'), nm(k, 'w2')].filter(Boolean).join('/');
-    return nm(k, 'toban');
+    const weekend = [nm(k, 'w1'), nm(k, 'w2')].filter(Boolean).join('/');
+    return weekend || nm(k, 'toban');
   };
   const header = ['日付', '曜日', '研修医', '担当'];
   const rows = keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)], '', tanto(k)]);
@@ -907,6 +945,27 @@ function SlotCell({ months, keys, code, sid, isAdmin, children }) {
     </div>
   );
 }
+function MultiSecondCell({ months, k, code, holders, people, staff, isAdmin, statusOf, onAdd, onRemove }) {
+  const taken = new Set(holders);
+  const nameOf = (sid) => staff.find(s => s.id === sid)?.name || sid;
+  return (
+    <div className="slot-stack">
+      {holders.map(sid => (
+        <SlotCell key={sid} months={months} keys={[k]} code={code} sid={sid} isAdmin={isAdmin}>
+          {tone => (
+            <Fragment>
+              <span className={`hold ${tone}`}>{nameOf(sid)}</span>
+              {isAdmin ? <button type="button" className="btn sm" onClick={() => onRemove(sid)}>外す</button> : null}
+            </Fragment>
+          )}
+        </SlotCell>
+      ))}
+      {isAdmin
+        ? <PersonSelect value="" placeholder={holders.length ? '追加' : '—'} people={people.filter(s => !taken.has(s.id))} statusOf={statusOf} onChange={sid => { if (sid) onAdd(sid); }} />
+        : (!holders.length ? <span className="muted">—</span> : null)}
+    </div>
+  );
+}
 
 /* ───────── Grid (勤務表) ───────── */
 function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, push }) {
@@ -1146,7 +1205,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
@@ -1155,9 +1214,11 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
               const special = isBlockSpecial(months, b);
               const people = listedIn(staff, b.ym);
               const w1 = holdersOf(months, b.satKey, 'w1', staff)[0] || '';
-              const w2 = holdersOf(months, b.satKey, 'w2', staff)[0] || '';
+              const w2ids = holdersOf(months, b.satKey, 'w2', staff);
+              const w2 = w2ids[0] || '';
               const kin = holdersOf(months, b.satKey, 'kinen', staff)[0] || '';
               const ur = holdersOf(months, b.satKey, 'urakami', staff)[0] || '';
+              const namesOf = (ids) => ids.map(id => staff.find(s => s.id === id)?.name || id).join('・') || '—';
               const bi = blockIssues(b);
               const hasErr = bi.some(i => i.level === 'error');
               const holNote = b.days.map(k => holidayName(k) ? `${fmtMd(k)}${holidayName(k)}` : '').filter(Boolean).join(' ');
@@ -1169,7 +1230,10 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
                       ? <label style={{ whiteSpace: 'nowrap' }}><input type="checkbox" checked={special} onChange={e => patchMonth(b.ym, { special: { [b.satKey]: e.target.checked } })} /> {b.specialAuto || (special ? '別枠' : '')}</label>
                       : (special ? (b.specialAuto || '別枠') : '')}
                   </td>
-                  {special ? <td colSpan={2} className="muted">祝日・連休 画面で日ごとに割当</td> : <Fragment>
+                  {special ? <td colSpan={2}>
+                    {b.days.map(k => <div key={k} className="muted">{fmtMd(k)}　①{namesOf(holdersOf(months, k, 'w1', staff))}　②{namesOf(holdersOf(months, k, 'w2', staff))}</div>)}
+                    <div className="muted">祝日・連休 画面で日ごとに割当（②は複数人可）</div>
+                  </td> : <Fragment>
                     <td><SlotCell months={months} keys={b.days} code={MIDORI} sid={MIDORI === 'w1' ? w1 : w2} isAdmin={isAdmin}>
                       {tone => <PersonSelect className={tone} value={MIDORI === 'w1' ? w1 : w2} disabled={!isAdmin} people={forOncall(people, MIDORI === 'w1' ? w1 : w2)} statusOf={statusFor(b, MIDORI)} onChange={sid => assign(b, MIDORI, sid)} />}
                     </SlotCell></td>
@@ -1180,7 +1244,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
                   <td>{b.isFirstSat
                     ? <SlotCell months={months} keys={[b.satKey]} code="kinen" sid={kin} isAdmin={isAdmin}>
                         {tone => <PersonSelect className={tone} value={kin} disabled={!isAdmin} people={people.filter(s => s.ueda || s.id === kin)} placeholder="なし"
-                          statusOf={s => (s.id === w1 || s.id === w2) ? '週末当番' : isNg(months, b.satKey, s.id) ? '✖' : ''}
+                          statusOf={s => (s.id === w1 || w2ids.includes(s.id)) ? '週末当番' : isNg(months, b.satKey, s.id) ? '✖' : ''}
                           onChange={sid => assignDay(b.satKey, 'kinen', sid)} />}
                       </SlotCell>
                     : <span className="muted">—</span>}</td>
@@ -1293,28 +1357,44 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
     const out = [];
     yms.forEach(y => monthKeys(y).forEach(k => {
       if (isWeekdayHoliday(k)) out.push({ k, kind: 'hol', codes: ['h1', 'h2'], label: holidayName(k), special: specialNameOf(k) });
-      else if (isSpecialWeekday(k)) out.push({ k, kind: 'wd', codes: ['toban', null], label: '平日（連休中）', special: specialNameOf(k) });
+      else if (isSpecialWeekday(k)) {
+        const b = blockOfDay(k);
+        if (!(b && isBlockSpecial(months, b))) out.push({ k, kind: 'wd', codes: ['w1', 'w2'], label: '平日（連休中）', special: specialNameOf(k) });
+      }
     }));
     blocks.forEach(b => { if (isBlockSpecial(months, b)) b.days.forEach(k => { if (!isWeekdayHoliday(k)) out.push({ k, kind: 'wk', codes: ['w1', 'w2'], label: '週末（別枠）', special: b.specialAuto || '別枠' }); }); });
     return out.sort((a, b) => a.k.localeCompare(b.k));
   }, [ym, months]);
   const st = (k, code) => (s) => isExtOnly(s) && ONCALL_CODES.includes(code) ? '外勤のみ' : isNg(months, k, s.id) ? '✖' : gairaiAround(months, k, s.id, 1) ? '外来' : (getCode(months, k, s.id) && getCode(months, k, s.id) !== code) ? codeLabel(getCode(months, k, s.id)) : ((code === MIDORI || code === MIDORI_H) && !s.omura ? '大村外' : '');
+  const addSecond = async (k, code, sid) => {
+    const e = entriesAddDay(months, k, code, sid);
+    if (!e.length) return;
+    await writeEntries(e);
+    await unlockEntries(e);
+  };
+  const removeSecond = async (k, sid) => {
+    const e = entriesRemoveDay(months, k, sid);
+    await writeEntries(e);
+    await unlockEntries(e);
+  };
   return (
     <div className="page">
       <div className="toolbar">
         <MonthNav ym={ym} setYm={setYm} label={(y) => `${fmtYm(y)}〜`} />
         <span className="muted">{fmtYm(yms[0])} 〜 {fmtYm(yms[2])} の祝日と別枠（GW・SW・年末年始）</span>
       </div>
-      <p className="note">GW・年末年始の平日（連休中の平日）は自動下書きの対象外なので、ここで当番を個別に決めます。祝日は祝日①②、別枠の週末は週末①②を日ごとに割り当てます（通常の週末のように3日通しの制約はかけません）。{codeLabel(MIDORI_H)}・{codeLabel(MIDORI)}はみどり兼任（大村在住者）です。</p>
+      <p className="note">GW・年末年始の平日と別枠の週末は自動下書きの対象外なので、ここで日ごとに決めます。祝日は祝日①②、連休中の平日と別枠の週末は週末①②です（通常の週末のように3日通しの制約はかけません）。②は「追加」で複数人入れられます。{codeLabel(MIDORI_H)}・{codeLabel(MIDORI)}はみどり兼任（大村在住者）です。</p>
       {!items.length && <p className="note">この期間に祝日・別枠はありません。</p>}
       {items.length > 0 && (
-        <table className="list" style={{ minWidth: 820 }}>
-          <thead><tr><th>日付</th><th>名称</th><th>①{MIDORI === 'w1' ? '（みどり）' : ''}／平日は当番</th><th>②{MIDORI === 'w2' ? '（みどり）' : ''}</th></tr></thead>
+        <table className="list" style={{ minWidth: 920 }}>
+          <thead><tr><th>日付</th><th>名称</th><th>①{MIDORI === 'w1' ? '（みどり）' : ''}</th><th>②{MIDORI === 'w2' ? '（みどり）' : ''}（複数可）</th></tr></thead>
           <tbody>
             {items.map(it => {
               const people = listedIn(staff, ymOfKey(it.k));
               const [c1, c2] = it.codes;
-              const v1 = holdersOf(months, it.k, c1, staff)[0] || '', v2 = holdersOf(months, it.k, c2, staff)[0] || '';
+              const v1 = holdersOf(months, it.k, c1, staff)[0] || '';
+              const v2s = c2 ? holdersOf(months, it.k, c2, staff) : [];
+              const show2 = c2 && (it.kind === 'wk' || it.kind === 'wd' || RULES.holidaySlots >= 2);
               return (
                 <tr key={it.k} className={it.special ? 'special' : ''}>
                   <td className="date">{fmtMd(it.k)}</td>
@@ -1322,9 +1402,8 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
                   <td><SlotCell months={months} keys={[it.k]} code={c1} sid={v1} isAdmin={isAdmin}>
                     {tone => <PersonSelect className={tone} value={v1} disabled={!isAdmin} people={ONCALL_CODES.includes(c1) ? forOncall(people, v1) : people} statusOf={st(it.k, c1)} onChange={async sid => { const e = entriesAssignDay(months, staff, it.k, c1, sid); await writeEntries(e); await unlockEntries(e); }} />}
                   </SlotCell></td>
-                  <td>{c2 && (it.kind === 'wk' || RULES.holidaySlots >= 2) ? <SlotCell months={months} keys={[it.k]} code={c2} sid={v2} isAdmin={isAdmin}>
-                    {tone => <PersonSelect className={tone} value={v2} disabled={!isAdmin} people={ONCALL_CODES.includes(c2) ? forOncall(people, v2) : people} statusOf={st(it.k, c2)} onChange={async sid => { const e = entriesAssignDay(months, staff, it.k, c2, sid); await writeEntries(e); await unlockEntries(e); }} />}
-                  </SlotCell> : <span className="muted">—</span>}</td>
+                  <td>{show2 ? <MultiSecondCell months={months} k={it.k} code={c2} holders={v2s} people={people.filter(s => !isExtOnly(s))} staff={staff} isAdmin={isAdmin} statusOf={st(it.k, c2)}
+                    onAdd={sid => addSecond(it.k, c2, sid)} onRemove={sid => removeSecond(it.k, sid)} /> : <span className="muted">—</span>}</td>
                 </tr>
               );
             })}
@@ -1834,8 +1913,9 @@ function App() {
       const prev = getCode(months, k, sid);
       const cleared = !code && GAIRAI_DUTY.includes(prev) ? restoredDutyCode(months, k, sid) : code;
       let entries = [{ ym: y, sid, d, code: cleared }];
-      // 1人枠の当番類は他の人から外す
-      if (code && ['toban', 'w1', 'w2', 'h1', 'h2', 'nakazawa', 'kinen', 'urakami'].includes(code))
+      // 1人枠の当番類は他の人から外す。祝日・連休の②は複数人を残す
+      const keepOthers = (code === 'w2' && allowsMultiW2(months, k)) || (code === 'h2' && isWeekdayHoliday(k));
+      if (code && ['toban', 'w1', 'w2', 'h1', 'h2', 'nakazawa', 'kinen', 'urakami'].includes(code) && !keepOthers)
         entries = entries.concat(holdersOf(months, k, code, staff).filter(h => h !== sid).map(h => ({ ym: y, sid: h, d, code: restoredDutyCode(months, k, h) })));
       // 当直 → 翌日を自動で「明け」に（空欄のときだけ）／当直を外したら翌日の明けも外す
       const next = keyPlus(k, 1);

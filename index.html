@@ -97,6 +97,10 @@
     select.sel.slot-locked { background: #1D4F3E; color: #fff; font-weight: 700; }
     .slot { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
     .slot .sel { min-width: 108px; }
+    .slot-stack { display: flex; flex-direction: column; gap: 4px; }
+    .hold { display: inline-block; min-width: 108px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 13px; background: #fff; }
+    .hold.slot-draft { background: #F7F4EE; color: #6B6458; }
+    .hold.slot-locked { background: #1D4F3E; color: #fff; font-weight: 700; }
     .btn.lock-on { background: #1D4F3E; color: #fff; border-color: #1D4F3E; }
     .btn.lock-off { background: #F7F4EE; color: #6B6458; }
     .muted { color: var(--ink-3); font-size: 12px; }
