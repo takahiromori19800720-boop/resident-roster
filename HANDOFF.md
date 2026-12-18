@@ -45,7 +45,8 @@ dev/
 | @babel/standalone 7.24.7（unpkg） | ブラウザ内 JSX 変換 | 初回表示が数秒かかる主因（後述） |
 | firebase 10.12.2 **compat**（gstatic） | Firestore / Auth | `firebase.firestore()` のコンパット API。モジュラー API ではない |
 | Google Identity Services + gapi（calendar v3） | カレンダー同期 | OAuth トークンは implicit flow（毎回同意画面が出ることがある） |
-| xlsx-js-style 1.2.0（jsDelivr） | Excel 出力（セルの色付き） | SheetJS 互換 API + `cell.s` でスタイル |
+| xlsx-js-style 1.2.0（jsDelivr） | 当番シフト Excel（セルの色付き） | SheetJS 互換 API + `cell.s` でスタイル |
+| html2canvas 1.4.1 / jsPDF 2.5.2（jsDelivr） | 月間勤務表 PDF | 氏名×日付の色付き表を画像化して A3 横で保存 |
 | BIZ UDPGothic（Google Fonts） | 表示フォント | |
 
 ---
@@ -139,7 +140,7 @@ dev/
 | タブ | コンポーネント | 対象 |
 |---|---|---|
 | マイ予定 | `MyPanel`（+ `ProfileModal`, `HospitalChecks`） | 全員。1 外来期間 → 2 当直・夜間初期・外サポ → 3 ○◎✖ の3段階入力、入力完了ボタン、自分の設定（外勤先・PIN変更） |
-| 勤務表 | `GridView` | 全員閲覧。管理者はセルをタップして割当（ピッカー）、チーム/リーダー設定、確定、Excel、カレンダー同期 |
+| 勤務表 | `GridView` | 全員閲覧。管理者はセルをタップして割当（ピッカー）、チーム/リーダー設定、確定、当番シフト Excel、勤務表 PDF、カレンダー同期 |
 | 週末当番 | `WeekendPanel` | 3か月分のブロック一覧。自動下書き、記念・浦上の選択、別枠チェック |
 | 平日当番 | `WeekdayPanel` | 1か月分。自動下書き、中澤の選択 |
 | 祝日・連休 | `HolidayPanel` | 祝日①②、別枠の週末①②、連休中の平日当番を日ごとに |

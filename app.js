@@ -607,49 +607,96 @@ function exportTobanSheet(ym, months, staff) {
   XLSX.writeFile(wb, `NMC当番シフト_${y}${pad2(m + 1)}.xlsx`);
 }
 
-/* ───────── Excel（勤務表全体） ───────── */
-function exportExcel(ym, months, staff) {
+/* ───────── 月間勤務表 PDF（氏名 × 日付、色付き） ───────── */
+const PDF_FILL = {
+  gairai: ['#E6E6E6', '#222222'],
+  toban: ['#E23B3B', '#FFFFFF'],
+  w1: ['#14A3A3', '#FFFFFF'],
+  w2: ['#7A45B5', '#FFFFFF'],
+  h1: ['#0E7C72', '#FFFFFF'],
+  h2: ['#3A56A8', '#FFFFFF'],
+  nakazawa: ['#8B5A2B', '#FFFFFF'],
+  urakami: ['#2E8B57', '#FFFFFF'],
+  kinen: ['#E07A2F', '#FFFFFF'],
+  tochoku: ['#1A1A1A', '#FFFFFF'],
+  ake: ['#D5D5D5', '#333333'],
+  yakan: ['#1E3A6E', '#FFFFFF'],
+  gsapo: ['#6B4423', '#FFFFFF'],
+  junya: ['#6B4423', '#FFFFFF'],
+};
+async function exportMonthPdf(ym, months, staff) {
+  if (typeof window.html2canvas !== 'function' || !window.jspdf?.jsPDF) throw new Error('PDF用の読み込みが終わっていません。少し待って再試行してください');
   const { y, m } = parseYm(ym);
   const keys = monthKeys(ym);
-  const people = activeIn(staff, ym);
-  const legend = '✖：入れない日 / 外来：当番・休み入れない / 当番：RTリーダー入れない / 中澤：毎週月曜 / '
-    + `${codeLabel(MIDORI)}：みどり兼任・大村在住 / ${codeLabel(OTHER_W)}：${codeLabel(MIDORI)}と別チーム / 浦上：第2土日 / 記念：第1土曜`;
-  const cellText = (k, sid) => { const c = getCode(months, k, sid); if (c) return codeLabel(c); return isNg(months, k, sid) ? '✖' : ''; };
-  const aoa = [
-    [`${CONFIG.org.name} ${CONFIG.org.dept} 勤務表  ${y}年${m + 1}月`],
-    [legend],
-    ['氏名', 'チーム', ...keys.map(k => `${dayOfKey(k)}(${dowJP[dowOfKey(k)]})${isHolidayKey(k) ? '祝' : ''}`)],
-    ...people.map(s => [s.name, teamOf(months, ym, s.id), ...keys.map(k => cellText(k, s.id))]),
-  ];
-  const ws1 = XLSX.utils.aoa_to_sheet(aoa);
-  ws1['!cols'] = [{ wch: 12 }, { wch: 6 }, ...keys.map(() => ({ wch: 7 }))];
-  ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: keys.length + 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: keys.length + 1 } }];
-
-  const nameOf = (k, code) => holdersOf(months, k, code, staff).map(id => staff.find(s => s.id === id)?.name).join('・');
-  const aoa2 = [
-    ['日付', '曜日', '祝日/別枠', '平日当番', `${codeLabel(MIDORI)}（みどり）`, codeLabel(OTHER_W), '祝日①', '祝日②', '中澤', '浦上', '記念'],
-    ...keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)], holidayName(k) || specialNameOf(k) || '',
-      nameOf(k, 'toban'), nameOf(k, MIDORI), nameOf(k, OTHER_W), nameOf(k, 'h1'), nameOf(k, 'h2'), nameOf(k, 'nakazawa'), nameOf(k, 'urakami'), nameOf(k, 'kinen')]),
-  ];
-  const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
-  ws2['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 12 }, { wch: 12 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
-
-  // 当番シフトと同じ列（日付 / 曜日 / 研修医 / 担当）。研修医は手入力
-  const tanto = (k) => {
-    if (isTobanDay(k)) return nameOf(k, 'toban');
-    if (isWeekdayHoliday(k)) return [nameOf(k, 'h1'), nameOf(k, 'h2')].filter(Boolean).join('/');
-    return [nameOf(k, 'w1'), nameOf(k, 'w2')].filter(Boolean).join('/');
-  };
-  const aoa3 = [['日付', '曜日', '研修医', '担当'],
-    ...keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)] + (isHolidayKey(k) ? '祝' : ''), '', tanto(k)])];
-  const ws3 = XLSX.utils.aoa_to_sheet(aoa3);
-  ws3['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 12 }, { wch: 16 }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws1, '勤務表');
-  XLSX.utils.book_append_sheet(wb, ws2, '当番一覧');
-  XLSX.utils.book_append_sheet(wb, ws3, 'NMC当番シフト');
-  XLSX.writeFile(wb, `レジデント勤務表_${y}${pad2(m + 1)}.xlsx`);
+  const people = listedIn(staff, ym);
+  const border = '1px solid #C5C5C5';
+  const head = document.createElement('div');
+  head.style.cssText = 'background:#fff;color:#111;width:1580px;padding:16px 18px 14px;font-family:"BIZ UDPGothic",sans-serif;';
+  const title = document.createElement('div');
+  title.textContent = `${y}年${m + 1}月　NMCレジデント勤務表`;
+  title.style.cssText = 'font-size:22px;font-weight:700;margin:0 0 10px;';
+  head.appendChild(title);
+  const table = document.createElement('table');
+  table.style.cssText = 'border-collapse:collapse;width:100%;table-layout:fixed;';
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  const corner = document.createElement('th');
+  corner.style.cssText = `border:${border};background:#fff;width:118px;height:36px;`;
+  hr.appendChild(corner);
+  keys.forEach(k => {
+    const dow = dowOfKey(k);
+    const hol = dow === 0 || isHolidayKey(k);
+    const th = document.createElement('th');
+    th.style.cssText = `border:${border};background:${hol ? '#FDECEC' : dow === 6 ? '#E8F1FB' : '#fff'};color:${hol ? '#C62828' : dow === 6 ? '#1565C0' : '#222'};font-weight:700;padding:2px 0;line-height:1.15;`;
+    const num = document.createElement('div');
+    num.textContent = String(dayOfKey(k));
+    num.style.cssText = 'font-size:13px;';
+    const dw = document.createElement('div');
+    dw.textContent = dowJP[dow];
+    dw.style.cssText = 'font-size:10px;font-weight:400;';
+    th.appendChild(num); th.appendChild(dw);
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+  table.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  people.forEach(s => {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td');
+    name.textContent = shortName(s.name);
+    name.style.cssText = `border:${border};background:#fff;font-weight:700;font-size:13px;text-align:left;padding:0 8px;height:34px;white-space:nowrap;`;
+    tr.appendChild(name);
+    keys.forEach(k => {
+      const td = document.createElement('td');
+      const code = getCode(months, k, s.id);
+      const fill = code ? PDF_FILL[code] : null;
+      td.style.cssText = `border:${border};background:${fill ? fill[0] : '#fff'};color:${fill ? fill[1] : '#C62828'};text-align:center;vertical-align:middle;font-weight:700;font-size:${code === 'yakan' ? 9 : 11}px;line-height:1.15;padding:1px;height:34px;`;
+      td.textContent = code ? codeLabel(code) : (isNg(months, k, s.id) ? '×' : '');
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  head.appendChild(table);
+  head.style.position = 'fixed';
+  head.style.left = '-20000px';
+  head.style.top = '0';
+  document.body.appendChild(head);
+  try {
+    const canvas = await window.html2canvas(head, { scale: 2, backgroundColor: '#ffffff' });
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const margin = 8;
+    let imgW = pageW - margin * 2;
+    let imgH = canvas.height * imgW / canvas.width;
+    if (imgH > pageH - margin * 2) { imgH = pageH - margin * 2; imgW = canvas.width * imgH / canvas.height; }
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, imgW, imgH);
+    pdf.save(`NMCレジデント勤務表_${y}${pad2(m + 1)}.pdf`);
+  } finally {
+    head.remove();
+  }
 }
 
 /* ───────── Google Calendar ───────── */
@@ -865,7 +912,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
           {!Object.keys(md.teams || {}).length && <button className="btn sm" onClick={actions.copyTeams}>チームを前月からコピー</button>}
           <button className="btn sm" disabled={!!busy} onClick={() => run('自動下書き', actions.draftMonth)}>空欄と下書きを自動下書き</button>
           <button className="btn sm" onClick={() => exportTobanSheet(ym, months, staff)}>当番シフト Excel</button>
-          <button className="btn sm" onClick={() => exportExcel(ym, months, staff)} title="氏名×日付の勤務表全体">全体 Excel</button>
+          <button className="btn sm" disabled={!!busy} onClick={() => run('勤務表PDF', () => exportMonthPdf(ym, months, staff))}>勤務表 PDF</button>
           <button className="btn sm" disabled={!!busy} onClick={() => run('カレンダー同期', actions.syncCalendar)}>{busy === 'カレンダー同期' ? '同期中…' : 'カレンダー同期'}</button>
           <button className={`btn sm ${confirmed ? '' : 'primary'}`} onClick={() => actions.setConfirmed(!confirmed)}>{confirmed ? '確定を解除' : 'この月を確定'}</button>
         </Fragment>}
@@ -1111,7 +1158,7 @@ function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const rows = keys.filter(k => isTobanDay(k) || (dowOfKey(k) === 1 && !isHolidayKey(k)));
   const dayIssues = (k) => issues.filter(i => i.level !== 'info' && i.key === k && ['toban', 'nakazawa'].some(c => i.msg.includes(codeLabel(c))));
   const stTb = (k) => (s) => isExtOnly(s) ? '外勤のみ' : isOnLeave(s, ym) ? 'シフト外' : isNg(months, k, s.id) ? '✖' : isWish(months, k, s.id) ? '◎希望' : gairaiAround(months, k, s.id, 1) ? '外来' : (getCode(months, k, s.id) && getCode(months, k, s.id) !== 'toban') ? codeLabel(getCode(months, k, s.id)) : '';
-  const stNz = (k) => (s) => isOnLeave(s, ym) ? 'シフト外' : ['gairai', 'nakazawa'].includes(getCode(months, k, s.id)) ? '外来' : isNg(months, k, s.id) ? '✖' : '外来以外';
+  const stNz = (k) => (s) => isOnLeave(s, ym) ? 'シフト外' : gairaiAround(months, k, s.id, 3) ? '外来' : isNg(months, k, s.id) ? '✖' : '外来以外';
   const doDraft = async () => {
     setBusy(true);
     try {
