@@ -386,6 +386,8 @@ function draftWeekends(months, staff, startYm, count) {
         const ot = teamOf(local, b.ym, other);
         if (ot) cands = cands.filter(sid => teamOf(local, b.ym, sid) !== ot);
       }
+      const rested = cands.filter(sid => !prevPair.has(sid));
+      if (rested.length) cands = rested;   // 前の週末に入った人は、他に候補がいれば外す
       const chosen = pick(cands);
       if (!chosen) { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：候補なし`); return; }
       b.days.forEach(k => put(k, chosen, slot));
@@ -410,17 +412,26 @@ function draftMonth(months, staff, ym) {
   const mc = Object.fromEntries(staff.map(s => [s.id, { toban: 0, nakazawa: 0, kinen: 0, urakami: 0 }]));
   const pool = activeIn(staff, ym);
   const pick = (cands, key, k) => { const sc = (sid) => (counts[sid]?.[key] || 0) + mc[sid][key] * 1.5 - (k && isWish(local, k, sid) ? 1.0 : 0); return shuffle(cands).sort((x, y) => sc(x) - sc(y))[0]; };
-  let prevToban = null;
+  const dutyOn = (k, sid) => ['toban', 'w1', 'w2', 'h1', 'h2'].includes(getCode(local, k, sid));
+  const mondayOf = (k) => { const dow = dowOfKey(k); return keyPlus(k, dow === 0 ? -6 : 1 - dow); };
+  const tobanThisWeek = (k, sid) => {
+    let n = 0;
+    for (let d = mondayOf(k); d < k; d = keyPlus(d, 1)) if (getCode(local, d, sid) === 'toban') n++;
+    return n;
+  };
 
   monthKeys(ym).forEach(k => {
     const dow = dowOfKey(k);
-    // 平日当番（月〜木）
+    // 平日当番（月〜木）。前日が当番・週末当番・祝日当番の人は外し、同じ週にまだ入っていない人を優先する
     if (isTobanDay(k) && !isSpecialWeekday(k) && !holdersOf(local, k, 'toban', staff).length) {
       let cands = pool.filter(s => !isExtOnly(s) && cellFreeFor(local, k, s.id, 'toban') && !gairaiAround(local, k, s.id, 1)
         && !tochokuBefore(local, k, s.id) && !isLeader(local, ym, s.id)).map(s => s.id);
-      if (cands.length > 1 && prevToban) cands = cands.filter(sid => sid !== prevToban);
+      const rested = cands.filter(sid => !dutyOn(keyPlus(k, -1), sid));
+      if (rested.length) cands = rested;
+      const once = cands.filter(sid => tobanThisWeek(k, sid) === 0);
+      if (once.length) cands = once;
       const c = pick(cands, 'toban', k);
-      if (c) { put(k, c, 'toban'); mc[c].toban++; prevToban = c; } else skipped.push(`${fmtMd(k)} 当番：候補なし`);
+      if (c) { put(k, c, 'toban'); mc[c].toban++; } else skipped.push(`${fmtMd(k)} 当番：候補なし`);
     }
     // 中澤（月曜・外来チーム）
     if (dow === 1 && !isHolidayKey(k) && !holdersOf(local, k, 'nakazawa', staff).length) {
@@ -506,10 +517,10 @@ function exportTobanSheet(ym, months, staff) {
     if (dow === 5 || dow === 6 || dow === 0) return [nm(k, 'w1'), nm(k, 'w2')].filter(Boolean).join('/');
     return nm(k, 'toban');
   };
-  const header = ['日付', '曜日', '研修医', '担当', 'バックアップ'];
-  const rows = keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)], '', tanto(k), holidayName(k) || '']);
+  const header = ['日付', '曜日', '研修医', '担当'];
+  const rows = keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)], '', tanto(k)]);
   const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-  ws['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 10 }, { wch: 16 }, { wch: 16 }];
+  ws['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 10 }, { wch: 16 }];
   const border = { top: { style: 'thin', color: { rgb: '999999' } }, bottom: { style: 'thin', color: { rgb: '999999' } }, left: { style: 'thin', color: { rgb: '999999' } }, right: { style: 'thin', color: { rgb: '999999' } } };
   const font = { name: 'BIZ UDPGothic', sz: 11 };
   for (let c = 0; c < header.length; c++) {
@@ -521,7 +532,8 @@ function exportTobanSheet(ym, months, staff) {
     for (let c = 0; c < header.length; c++) {
       const addr = XLSX.utils.encode_cell({ r: i + 1, c });
       if (!ws[addr]) ws[addr] = { t: 's', v: '' };
-      ws[addr].s = { font: { ...font, color: fill ? { rgb: 'FFFFFF' } : undefined, bold: !!fill }, border, alignment: { horizontal: c <= 1 ? 'center' : 'left' }, ...(fill ? { fill: { fgColor: { rgb: fill } } } : {}) };
+      const paint = fill && c <= 1;
+      ws[addr].s = { font: { ...font, color: paint ? { rgb: 'FFFFFF' } : undefined, bold: !!paint }, border, alignment: { horizontal: c <= 1 ? 'center' : 'left' }, ...(paint ? { fill: { fgColor: { rgb: fill } } } : {}) };
     }
   });
   const wb = XLSX.utils.book_new();
@@ -556,16 +568,16 @@ function exportExcel(ym, months, staff) {
   const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
   ws2['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 12 }, { wch: 12 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
 
-  // NMC当番シフト.xlsx と同じ列（日付 / 曜日 / 研修医 / 担当 / バックアップ）— 研修医・バックアップは手入力
+  // 当番シフトと同じ列（日付 / 曜日 / 研修医 / 担当）。研修医は手入力
   const tanto = (k) => {
     if (isTobanDay(k)) return nameOf(k, 'toban');
     if (isWeekdayHoliday(k)) return [nameOf(k, 'h1'), nameOf(k, 'h2')].filter(Boolean).join('/');
     return [nameOf(k, 'w1'), nameOf(k, 'w2')].filter(Boolean).join('/');
   };
-  const aoa3 = [['日付', '曜日', '研修医', '担当', 'バックアップ'],
-    ...keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)] + (isHolidayKey(k) ? '祝' : ''), '', tanto(k), ''])];
+  const aoa3 = [['日付', '曜日', '研修医', '担当'],
+    ...keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)] + (isHolidayKey(k) ? '祝' : ''), '', tanto(k)])];
   const ws3 = XLSX.utils.aoa_to_sheet(aoa3);
-  ws3['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 12 }, { wch: 16 }, { wch: 14 }];
+  ws3['!cols'] = [{ wch: 7 }, { wch: 5 }, { wch: 12 }, { wch: 16 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws1, '勤務表');
