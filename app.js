@@ -187,6 +187,8 @@ function allowsMultiW2(months, k) {
   const b = blockOfDay(k);
   return !!(b && isBlockSpecial(months, b));
 }
+/* 祝日②は、入れた日が平日の祝日でも土日・年末年始でも複数人にできる */
+function allowsMultiH2() { return true; }
 
 const wantsUrakami = (s) => !!s && s.urakami !== false;     // 未設定は希望ありとして扱う
 const isExtOnly = (s) => !!s?.extOnly;                      // 外勤のみ（週末当番・オンコール・祝日当番には入らない）
@@ -386,22 +388,26 @@ function validate(months, staff, yms) {
     } else {
       holdersOf(months, k, 'nakazawa', staff).forEach(sid => add('warn', k, sid, `${fmtMd(k)} 中澤は毎週月曜（平日）のみです`));
     }
-    if (isWeekdayHoliday(k)) {
+    {
       const h1 = holdersOf(months, k, 'h1', staff), h2 = holdersOf(months, k, 'h2', staff);
-      if (!h1.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日① 未割当${special ? `（別枠: ${special}）` : ''}`);
-      if (RULES.holidaySlots >= 2 && !h2.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日② 未割当${special ? `（別枠: ${special}）` : ''}`);
-      if (h1.length > 1) add('error', k, null, `${fmtMd(k)} 祝日①が複数人に入っています`);
-      h2.forEach(sid => { if (h1.includes(sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} が祝日①②の両方に入っています`); });
-      const hm = (MIDORI_H === 'h1' ? h1 : h2)[0];
-      if (hm && !byId[hm]?.omura) add('error', k, hm, `${fmtMd(k)} ${nameOf(hm)} は大村在住ではありません（祝日${codeLabel(MIDORI_H).slice(-1)}はみどり兼任）`);
-      [...h1, ...h2].forEach(sid => {
-        if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
-        if (isExtOnly(byId[sid])) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外勤のみです（祝日当番の対象外）`);
-        if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に祝日当番が入っています`);
-        if (gairaiAround(months, k, sid, 1)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来期間中です（祝日当番）`);
-      });
-    } else {
-      [...holdersOf(months, k, 'h1', staff), ...holdersOf(months, k, 'h2', staff)].forEach(sid => add('warn', k, sid, `${fmtMd(k)} 祝日当番が祝日以外に入っています（${nameOf(sid)}）`));
+      if (isWeekdayHoliday(k)) {
+        if (!h1.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日① 未割当${special ? `（別枠: ${special}）` : ''}`);
+        if (RULES.holidaySlots >= 2 && !h2.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日② 未割当${special ? `（別枠: ${special}）` : ''}`);
+      } else if (h1.length || h2.length) {
+        [...h1, ...h2].forEach(sid => add('warn', k, sid, `${fmtMd(k)} 祝日当番が祝日以外に入っています（${nameOf(sid)}）`));
+      }
+      if (h1.length || h2.length || isWeekdayHoliday(k)) {
+        if (h1.length > 1) add('error', k, null, `${fmtMd(k)} 祝日①が複数人に入っています`);
+        h2.forEach(sid => { if (h1.includes(sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} が祝日①②の両方に入っています`); });
+        const hm = (MIDORI_H === 'h1' ? h1 : h2)[0];
+        if (hm && !byId[hm]?.omura) add('error', k, hm, `${fmtMd(k)} ${nameOf(hm)} は大村在住ではありません（祝日${codeLabel(MIDORI_H).slice(-1)}はみどり兼任）`);
+        [...h1, ...h2].forEach(sid => {
+          if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
+          if (isExtOnly(byId[sid])) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外勤のみです（祝日当番の対象外）`);
+          if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に祝日当番が入っています`);
+          if (gairaiAround(months, k, sid, 1)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来期間中です（祝日当番）`);
+        });
+      }
     }
     if (isSpecialWeekday(k)) {
       const sw1 = holdersOf(months, k, 'w1', staff), sw2 = holdersOf(months, k, 'w2', staff);
@@ -672,10 +678,11 @@ function exportTobanSheet(ym, months, staff) {
   const nm = (k, code) => holdersOf(months, k, code, staff).map(id => shortName(staff.find(s => s.id === id)?.name)).join('・');
   const tanto = (k) => {
     const dow = dowOfKey(k);
-    if (isWeekdayHoliday(k)) return [nm(k, 'h1'), nm(k, 'h2')].filter(Boolean).join('/');
-    if (dow === 5 || dow === 6 || dow === 0) return [nm(k, 'w1'), nm(k, 'w2')].filter(Boolean).join('/');
+    const hol = [nm(k, 'h1'), nm(k, 'h2')].filter(Boolean).join('/');
     const weekend = [nm(k, 'w1'), nm(k, 'w2')].filter(Boolean).join('/');
-    return weekend || nm(k, 'toban');
+    if (isWeekdayHoliday(k)) return hol;
+    if (dow === 5 || dow === 6 || dow === 0) return weekend || hol;
+    return weekend || hol || nm(k, 'toban');
   };
   const header = ['日付', '曜日', '研修医', '担当'];
   const rows = keys.map(k => [`${m + 1}/${dayOfKey(k)}`, dowJP[dowOfKey(k)], '', tanto(k)]);
@@ -1356,15 +1363,16 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const items = useMemo(() => {
     const out = [];
     yms.forEach(y => monthKeys(y).forEach(k => {
-      if (isWeekdayHoliday(k)) out.push({ k, kind: 'hol', codes: ['h1', 'h2'], label: holidayName(k), special: specialNameOf(k) });
+      const holAssigned = holdersOf(months, k, 'h1', staff).length || holdersOf(months, k, 'h2', staff).length;
+      if (isWeekdayHoliday(k) || holAssigned) out.push({ k, kind: 'hol', codes: ['h1', 'h2'], label: holidayName(k) || '祝日当番', special: specialNameOf(k) });
       else if (isSpecialWeekday(k)) {
         const b = blockOfDay(k);
         if (!(b && isBlockSpecial(months, b))) out.push({ k, kind: 'wd', codes: ['w1', 'w2'], label: '平日（連休中）', special: specialNameOf(k) });
       }
     }));
-    blocks.forEach(b => { if (isBlockSpecial(months, b)) b.days.forEach(k => { if (!isWeekdayHoliday(k)) out.push({ k, kind: 'wk', codes: ['w1', 'w2'], label: '週末（別枠）', special: b.specialAuto || '別枠' }); }); });
+    blocks.forEach(b => { if (isBlockSpecial(months, b)) b.days.forEach(k => { if (!isWeekdayHoliday(k) && !holdersOf(months, k, 'h1', staff).length && !holdersOf(months, k, 'h2', staff).length) out.push({ k, kind: 'wk', codes: ['w1', 'w2'], label: '週末（別枠）', special: b.specialAuto || '別枠' }); }); });
     return out.sort((a, b) => a.k.localeCompare(b.k));
-  }, [ym, months]);
+  }, [ym, months, staff]);
   const st = (k, code) => (s) => isExtOnly(s) && ONCALL_CODES.includes(code) ? '外勤のみ' : isNg(months, k, s.id) ? '✖' : gairaiAround(months, k, s.id, 1) ? '外来' : (getCode(months, k, s.id) && getCode(months, k, s.id) !== code) ? codeLabel(getCode(months, k, s.id)) : ((code === MIDORI || code === MIDORI_H) && !s.omura ? '大村外' : '');
   const addSecond = async (k, code, sid) => {
     const e = entriesAddDay(months, k, code, sid);
@@ -1383,7 +1391,7 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
         <MonthNav ym={ym} setYm={setYm} label={(y) => `${fmtYm(y)}〜`} />
         <span className="muted">{fmtYm(yms[0])} 〜 {fmtYm(yms[2])} の祝日と別枠（GW・SW・年末年始）</span>
       </div>
-      <p className="note">GW・年末年始の平日と別枠の週末は自動下書きの対象外なので、ここで日ごとに決めます。祝日は祝日①②、連休中の平日と別枠の週末は週末①②です（通常の週末のように3日通しの制約はかけません）。②は「追加」で複数人入れられます。{codeLabel(MIDORI_H)}・{codeLabel(MIDORI)}はみどり兼任（大村在住者）です。</p>
+      <p className="note">GW・年末年始の平日と別枠の週末は自動下書きの対象外なので、ここで日ごとに決めます。祝日は祝日①②、連休中の平日と別枠の週末は週末①②です（通常の週末のように3日通しの制約はかけません）。勤務表で祝日①②を入れた日も、ここに祝日当番として出ます。②は「追加」で複数人入れられます。{codeLabel(MIDORI_H)}・{codeLabel(MIDORI)}はみどり兼任（大村在住者）です。</p>
       {!items.length && <p className="note">この期間に祝日・別枠はありません。</p>}
       {items.length > 0 && (
         <table className="list" style={{ minWidth: 920 }}>
@@ -1913,8 +1921,8 @@ function App() {
       const prev = getCode(months, k, sid);
       const cleared = !code && GAIRAI_DUTY.includes(prev) ? restoredDutyCode(months, k, sid) : code;
       let entries = [{ ym: y, sid, d, code: cleared }];
-      // 1人枠の当番類は他の人から外す。祝日・連休の②は複数人を残す
-      const keepOthers = (code === 'w2' && allowsMultiW2(months, k)) || (code === 'h2' && isWeekdayHoliday(k));
+      // 1人枠の当番類は他の人から外す。祝日・連休・年末年始の②は複数人を残す
+      const keepOthers = (code === 'w2' && allowsMultiW2(months, k)) || (code === 'h2' && allowsMultiH2());
       if (code && ['toban', 'w1', 'w2', 'h1', 'h2', 'nakazawa', 'kinen', 'urakami'].includes(code) && !keepOthers)
         entries = entries.concat(holdersOf(months, k, code, staff).filter(h => h !== sid).map(h => ({ ym: y, sid: h, d, code: restoredDutyCode(months, k, h) })));
       // 当直 → 翌日を自動で「明け」に（空欄のときだけ）／当直を外したら翌日の明けも外す
