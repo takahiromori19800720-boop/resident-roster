@@ -159,6 +159,11 @@ function weekendBlocks(startYm, count) {
 
 /* ───────── Month data accessors ───────── */
 const getCode = (months, k, sid) => months[ymOfKey(k)]?.cells?.[sid]?.[String(dayOfKey(k))] || '';
+const isLocked = (months, k, sid) => {
+  const c = getCode(months, k, sid);
+  return !!c && months[ymOfKey(k)]?.locked?.[sid]?.[String(dayOfKey(k))] === c;
+};
+const slotTone = (months, keys, code, sid) => !sid ? '' : (keys.some(k => getCode(months, k, sid) === code && isLocked(months, k, sid)) ? 'slot-locked' : 'slot-draft');
 const isNg    = (months, k, sid) => !!months[ymOfKey(k)]?.ng?.[sid]?.[String(dayOfKey(k))];
 const isWish  = (months, k, sid) => !!months[ymOfKey(k)]?.wish?.[sid]?.[String(dayOfKey(k))];   // 当番希望日
 const teamOf  = (months, ym, sid) => months[ym]?.teams?.[sid] || '';
@@ -348,7 +353,7 @@ function validate(months, staff, yms) {
 /* ───────── Auto draft ───────── */
 const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-/* 週末当番の下書き（空いているブロックだけ埋める） */
+/* 週末当番の下書き（確定枠は残し、空欄と下書きを埋める） */
 function draftWeekends(months, staff, startYm, count) {
   const entries = [];
   const skipped = [];
@@ -359,9 +364,22 @@ function draftWeekends(months, staff, startYm, count) {
     local[ym].cells[sid][d] = code; entries.push({ ym, sid, d: Number(d), code });
   };
   const fy = fiscalYearOf(startYm);
-  const counts = countsFor(months, staff, fy);
   const rangeCount = Object.fromEntries(staff.map(s => [s.id, 0]));
+  const release = (k, sid) => {
+    const y = ymOfKey(k), d = String(dayOfKey(k));
+    if (local[y]?.cells?.[sid]) delete local[y].cells[sid][d];
+    entries.push({ ym: y, sid, d: Number(d), code: null });
+  };
   const blocks = weekendBlocks(startYm, count);
+  blocks.forEach(b => {
+    if (isBlockSpecial(local, b)) return;
+    ['w1', 'w2'].forEach(slot => {
+      const sid = holdersOf(local, b.satKey, slot, staff)[0];
+      if (!sid || b.days.some(k => getCode(local, k, sid) === slot && isLocked(local, k, sid))) return;
+      b.days.forEach(k => { if (getCode(local, k, sid) === slot) release(k, sid); });
+    });
+  });
+  const counts = countsFor(local, staff, fy);
   const prevBlock = weekendBlocks(addMonths(startYm, -1), 1).pop();
   let prevPair = prevBlock ? new Set([...holdersOf(months, prevBlock.satKey, 'w1', staff), ...holdersOf(months, prevBlock.satKey, 'w2', staff)]) : new Set();
 
@@ -398,7 +416,7 @@ function draftWeekends(months, staff, startYm, count) {
   return { entries, skipped };
 }
 
-/* 平日当番・中澤・浦上・記念の下書き（1か月） */
+/* 平日当番・中澤・浦上・記念の下書き（1か月。確定枠は残し、空欄と下書きを埋める） */
 function draftMonth(months, staff, ym) {
   const entries = [];
   const skipped = [];
@@ -408,9 +426,29 @@ function draftMonth(months, staff, ym) {
     if (!local[y]) local[y] = {}; if (!local[y].cells) local[y].cells = {}; if (!local[y].cells[sid]) local[y].cells[sid] = {};
     local[y].cells[sid][d] = code; entries.push({ ym: y, sid, d: Number(d), code });
   };
-  const counts = countsFor(months, staff, fiscalYearOf(ym));
   const mc = Object.fromEntries(staff.map(s => [s.id, { toban: 0, nakazawa: 0, kinen: 0, urakami: 0 }]));
   const pool = activeIn(staff, ym);
+  const release = (k, sid) => {
+    const y = ymOfKey(k), d = String(dayOfKey(k));
+    if (local[y]?.cells?.[sid]) delete local[y].cells[sid][d];
+    entries.push({ ym: y, sid, d: Number(d), code: null });
+  };
+  const kept = (k, code, sid) => getCode(local, k, sid) === code && isLocked(local, k, sid);
+  monthKeys(ym).forEach(k => {
+    const dow = dowOfKey(k);
+    if (isTobanDay(k) && !isSpecialWeekday(k)) holdersOf(local, k, 'toban', staff).forEach(sid => { if (!kept(k, 'toban', sid)) release(k, sid); });
+    if (dow === 1 && !isHolidayKey(k)) holdersOf(local, k, 'nakazawa', staff).forEach(sid => { if (!kept(k, 'nakazawa', sid)) release(k, sid); });
+    if (dow === 6 && Math.ceil(dayOfKey(k) / 7) === 2) {
+      const sun = keyPlus(k, 1);
+      holdersOf(local, k, 'urakami', staff).forEach(sid => {
+        if (kept(k, 'urakami', sid) || kept(sun, 'urakami', sid)) return;
+        if (getCode(local, k, sid) === 'urakami') release(k, sid);
+        if (getCode(local, sun, sid) === 'urakami') release(sun, sid);
+      });
+    }
+    if (dow === 6 && Math.ceil(dayOfKey(k) / 7) === 1) holdersOf(local, k, 'kinen', staff).forEach(sid => { if (!kept(k, 'kinen', sid)) release(k, sid); });
+  });
+  const counts = countsFor(local, staff, fiscalYearOf(ym));
   const pick = (cands, key, k) => { const sc = (sid) => (counts[sid]?.[key] || 0) + mc[sid][key] * 1.5 - (k && isWish(local, k, sid) ? 1.0 : 0); return shuffle(cands).sort((x, y) => sc(x) - sc(y))[0]; };
   const dutyOn = (k, sid) => ['toban', 'w1', 'w2', 'h1', 'h2'].includes(getCode(local, k, sid));
   const mondayOf = (k) => { const dow = dowOfKey(k); return keyPlus(k, dow === 0 ? -6 : 1 - dow); };
@@ -482,6 +520,32 @@ async function writeEntries(entries) {
   }
 }
 const patchMonth = (ym, patch) => monthsCol().doc(ym).set({ ym, ...patch, updatedAt: Date.now() }, { merge: true });
+async function unlockEntries(entries) {
+  const byYm = {};
+  entries.forEach(e => {
+    if (!e?.sid) return;
+    if (!byYm[e.ym]) byYm[e.ym] = {};
+    if (!byYm[e.ym][e.sid]) byYm[e.ym][e.sid] = {};
+    byYm[e.ym][e.sid][String(e.d)] = FV.delete();
+  });
+  for (const ym of Object.keys(byYm)) await patchMonth(ym, { locked: byYm[ym] });
+}
+async function setSlotLock(keys, sid, code, on) {
+  if (!sid || !keys.length) return;
+  const byYm = {};
+  keys.forEach(k => {
+    const ym = ymOfKey(k), d = String(dayOfKey(k));
+    if (!byYm[ym]) byYm[ym] = {};
+    if (!byYm[ym][sid]) byYm[ym][sid] = {};
+    byYm[ym][sid][d] = on ? code : FV.delete();
+  });
+  for (const ym of Object.keys(byYm)) await patchMonth(ym, { locked: byYm[ym] });
+}
+async function toggleSlotLock(months, keys, sid, code) {
+  if (!sid) return;
+  const locked = keys.some(k => getCode(months, k, sid) === code && isLocked(months, k, sid));
+  await setSlotLock(keys.filter(k => getCode(months, k, sid) === code), sid, code, !locked);
+}
 
 /* 日 k の枠 code を sid に（他の人の同じ枠は外す）。sid が空なら解除のみ */
 function entriesAssignDay(months, staff, k, code, sid) {
@@ -497,11 +561,13 @@ function entriesAssignBlock(months, staff, block, slot, sid) {
   return out;
 }
 /* 範囲の当番類（下書き）を消す */
-function entriesClearCodes(months, staff, keys, codes) {
+function entriesClearCodes(months, staff, keys, codes, draftsOnly) {
   const out = [];
   keys.forEach(k => staff.forEach(s => {
     const c = getCode(months, k, s.id);
-    if (codes.includes(c)) out.push({ ym: ymOfKey(k), sid: s.id, d: dayOfKey(k), code: null });
+    if (!codes.includes(c)) return;
+    if (draftsOnly && isLocked(months, k, s.id)) return;
+    out.push({ ym: ymOfKey(k), sid: s.id, d: dayOfKey(k), code: null });
   }));
   return out;
 }
@@ -693,9 +759,9 @@ function MonthNav({ ym, setYm, label }) {
     </div>
   );
 }
-function CodeChip({ code, small }) {
+function CodeChip({ code, small, faint }) {
   if (!code) return null;
-  return <span className={`code c-${code} ${small ? 'small' : ''}`}>{codeLabel(code)}</span>;
+  return <span className={`code c-${code} ${small ? 'small' : ''} ${faint ? 'draft' : ''}`}>{codeLabel(code)}</span>;
 }
 function Legend() {
   const items = ['toban', 'w1', 'w2', 'h1', 'h2', 'nakazawa', 'urakami', 'kinen', 'gairai', 'tochoku', 'ake', 'yakan', 'gsapo'];
@@ -703,6 +769,7 @@ function Legend() {
     <div className="legend">
       <span><span className="ng">✖</span> 入れない日</span>
       <span><span className="wish">◎</span> 当番希望日（無印は ○ 可）</span>
+      <span><span className="code c-w1 draft">週末①</span> 薄い色は下書き、<span className="code c-w1">週末①</span> 濃い色は確定</span>
       {items.map(c => <span key={c}><span className={`sw c-${c}`}>{codeLabel(c)}</span>{CODES[c].note}</span>)}
     </div>
   );
@@ -720,12 +787,21 @@ function IssueList({ issues, max = 40 }) {
   );
 }
 /* 人選択（候補状態を表示） */
-function PersonSelect({ value, onChange, people, statusOf, disabled, placeholder = '—' }) {
+function PersonSelect({ value, onChange, people, statusOf, disabled, placeholder = '—', className = '' }) {
   return (
-    <select className="sel" value={value || ''} disabled={disabled} onChange={e => onChange(e.target.value || null)}>
+    <select className={`sel ${className}`} value={value || ''} disabled={disabled} onChange={e => onChange(e.target.value || null)}>
       <option value="">{placeholder}</option>
       {people.map(s => { const st = statusOf ? statusOf(s) : ''; return <option key={s.id} value={s.id}>{s.name}{st ? `　${st}` : ''}</option>; })}
     </select>
+  );
+}
+function SlotCell({ months, keys, code, sid, isAdmin, children }) {
+  const locked = !!sid && keys.some(k => getCode(months, k, sid) === code && isLocked(months, k, sid));
+  return (
+    <div className="slot">
+      {children(slotTone(months, keys, code, sid))}
+      {isAdmin && sid ? <button type="button" className={`btn sm ${locked ? 'lock-on' : 'lock-off'}`} onClick={() => toggleSlotLock(months, keys, sid, code)}>{locked ? '確定済' : '確定'}</button> : null}
+    </div>
   );
 }
 
@@ -787,7 +863,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
             {rangeMode ? (anchor ? '終点をクリック' : '外来: 始点をクリック') : '外来を範囲入力'}
           </button>
           {!Object.keys(md.teams || {}).length && <button className="btn sm" onClick={actions.copyTeams}>チームを前月からコピー</button>}
-          <button className="btn sm" disabled={!!busy} onClick={() => run('自動下書き', actions.draftMonth)}>平日・外勤を自動下書き</button>
+          <button className="btn sm" disabled={!!busy} onClick={() => run('自動下書き', actions.draftMonth)}>空欄と下書きを自動下書き</button>
           <button className="btn sm" onClick={() => exportTobanSheet(ym, months, staff)}>当番シフト Excel</button>
           <button className="btn sm" onClick={() => exportExcel(ym, months, staff)} title="氏名×日付の勤務表全体">全体 Excel</button>
           <button className="btn sm" disabled={!!busy} onClick={() => run('カレンダー同期', actions.syncCalendar)}>{busy === 'カレンダー同期' ? '同期中…' : 'カレンダー同期'}</button>
@@ -842,7 +918,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
                     <td key={k} onClick={() => editable && onCell(s, k)}
                       className={`cell ${dow === 6 ? 'sat' : ''} ${dow === 0 ? 'sun' : ''} ${hol ? 'hol' : ''} ${editable ? 'editable' : ''} ${v === 'error' ? 'viol' : v === 'warn' ? 'warnm' : ''} ${code && ng ? 'ngover' : ''} ${picking ? 'picking' : ''}`}
                       title={code && ng ? `${codeLabel(code)}（✖の日）` : ''}>
-                      {code ? <Fragment><CodeChip code={code} small={codeLabel(code).length > 3} />{ng && <span className="ng" style={{ fontSize: 10, marginLeft: 1 }}>✖</span>}</Fragment> : ng ? <span className="ng">✖</span> : wish ? <span className="wish">◎</span> : null}
+                      {code ? <Fragment><CodeChip code={code} small={codeLabel(code).length > 3} faint={DUTY_CODES.includes(code) && !isLocked(months, k, s.id)} />{ng && <span className="ng" style={{ fontSize: 10, marginLeft: 1 }}>✖</span>}</Fragment> : ng ? <span className="ng">✖</span> : wish ? <span className="wish">◎</span> : null}
                     </td>
                   );
                 })}
@@ -866,7 +942,7 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
           <div className="backdrop" onClick={() => setPicker(null)}>
             <div className="modal" onClick={e => e.stopPropagation()}>
               <h3>{s.name}　{fmtMd(k)}{holidayName(k) ? `　${holidayName(k)}` : ''}</h3>
-              <div className="muted">現在: {code ? codeLabel(code) : ng ? '✖ 入れない日' : '空欄'}{code && ng ? '（✖の日に割当済み）' : ''}</div>
+              <div className="muted">現在: {code ? `${codeLabel(code)}${DUTY_CODES.includes(code) ? (isLocked(months, k, s.id) ? '（確定）' : '（下書き）') : ''}` : ng ? '✖ 入れない日' : '空欄'}{code && ng ? '（✖の日に割当済み）' : ''}</div>
               {isAdmin && isExtOnly(s) && <div className="muted">外勤のみの人です。週末当番・平日オンコール・祝日当番は選べません。</div>}
               {!isAdmin && <div className="muted">当直を入れると翌日は自動で「明け」になります（明けの日は当番なし）。外サポ・夜間初期は翌日も通常勤務です。外来の日にも✖を付けられます。</div>}
               {groups.map(([g, cs]) => (
@@ -896,15 +972,19 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const blocks = useMemo(() => weekendBlocks(ym, 3), [ym]);
   const issues = useMemo(() => validate(months, staff, yms), [months, staff, ym]);
   const [busy, setBusy] = useState(false);
+  const [clearMode, setClearMode] = useState('draft-w');
   const blockIssues = (b) => issues.filter(i => i.level !== 'info' && (i.key === b.satKey || b.days.includes(i.key)));
 
   const assign = async (b, slot, sid) => {
-    await writeEntries(entriesAssignBlock(months, staff, b, slot, sid));
+    const entries = entriesAssignBlock(months, staff, b, slot, sid);
+    await writeEntries(entries);
+    await unlockEntries(entries);
   };
   const assignDay = async (k, code, sid, extraKeys = []) => {
     let e = entriesAssignDay(months, staff, k, code, sid);
     extraKeys.forEach(x => { e = e.concat(entriesAssignDay(months, staff, x, code, sid)); });
     await writeEntries(e);
+    await unlockEntries(e);
   };
   const statusFor = (b, slot) => (s) => {
     const free = b.days.every(k => cellFreeFor(months, k, s.id, slot));
@@ -923,15 +1003,27 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
     try {
       const { entries, skipped } = draftWeekends(months, staff, ym, 3);
       await writeEntries(entries);
-      push(entries.length ? `週末当番の下書きを作成しました（${entries.length / 3} 枠）` : '空いている週末はありません', entries.length ? 'success' : 'info');
+      await unlockEntries(entries);
+      const made = entries.filter(e => e.code).length;
+      push(made ? `週末当番の下書きを作成しました（${made / 3} 枠）` : '入れ直す下書きはありません', made ? 'success' : 'info');
       skipped.forEach(s => push(s, 'warn'));
     } catch (e) { push(`下書きに失敗: ${e.message}`, 'error'); }
     setBusy(false);
   };
   const doClear = async () => {
-    if (!confirm(`${fmtYm(yms[0])}〜${fmtYm(yms[2])} の週末①②・記念・浦上をすべて消しますか？（別枠の週末は残します）`)) return;
-    const keys = blocks.filter(b => !isBlockSpecial(months, b)).flatMap(b => b.days);
-    await writeEntries(entriesClearCodes(months, staff, keys, ['w1', 'w2', 'kinen', 'urakami']));
+    const range = `${fmtYm(yms[0])}〜${fmtYm(yms[2])}`;
+    const wKeys = blocks.filter(b => !isBlockSpecial(months, b)).flatMap(b => b.days);
+    let entries, label;
+    if (clearMode === 'draft-w') { entries = entriesClearCodes(months, staff, wKeys, ['w1', 'w2'], true); label = '下書きの週末①②'; }
+    else if (clearMode === 'all-w') { entries = entriesClearCodes(months, staff, wKeys, ['w1', 'w2']); label = '週末①②（確定も含む）'; }
+    else {
+      const extra = blocks.flatMap(b => b.days);
+      entries = entriesClearCodes(months, staff, wKeys, ['w1', 'w2']).concat(entriesClearCodes(months, staff, extra, ['kinen', 'urakami']));
+      label = '週末①②・記念・浦上（確定も含む）';
+    }
+    if (!confirm(`${range} の${label}を消しますか？（別枠の週末①②は残します）`)) return;
+    await writeEntries(entries);
+    await unlockEntries(entries);
     push('消去しました', 'info');
   };
 
@@ -942,13 +1034,18 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
         <span className="muted">{fmtYm(yms[0])} 〜 {fmtYm(yms[2])} の3か月（締切 {fmtMd(deadlineOf(yms[0], months))}）</span>
         <div className="grow" />
         {isAdmin && <Fragment>
-          <button className="btn sm primary" disabled={busy} onClick={doDraft}>空き枠を自動下書き</button>
+          <button className="btn sm primary" disabled={busy} onClick={doDraft}>空欄と下書きを自動下書き</button>
+          <select className="sel" value={clearMode} onChange={e => setClearMode(e.target.value)}>
+            <option value="draft-w">下書きの週末①②だけ消す</option>
+            <option value="all-w">週末①②を全部消す（確定も含む）</option>
+            <option value="all">記念・浦上も含めて全部消す</option>
+          </select>
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
       <div style={{ overflowX: 'auto' }}>
-        <table className="list">
+        <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
           <tbody>
             {blocks.map(b => {
@@ -970,18 +1067,26 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
                       : (special ? (b.specialAuto || '別枠') : '')}
                   </td>
                   {special ? <td colSpan={2} className="muted">祝日・連休 画面で日ごとに割当</td> : <Fragment>
-                    <td><PersonSelect value={MIDORI === 'w1' ? w1 : w2} disabled={!isAdmin} people={forOncall(people, MIDORI === 'w1' ? w1 : w2)} statusOf={statusFor(b, MIDORI)} onChange={sid => assign(b, MIDORI, sid)} /></td>
-                    <td><PersonSelect value={MIDORI === 'w1' ? w2 : w1} disabled={!isAdmin} people={forOncall(people, MIDORI === 'w1' ? w2 : w1)} statusOf={statusFor(b, OTHER_W)} onChange={sid => assign(b, OTHER_W, sid)} /></td>
+                    <td><SlotCell months={months} keys={b.days} code={MIDORI} sid={MIDORI === 'w1' ? w1 : w2} isAdmin={isAdmin}>
+                      {tone => <PersonSelect className={tone} value={MIDORI === 'w1' ? w1 : w2} disabled={!isAdmin} people={forOncall(people, MIDORI === 'w1' ? w1 : w2)} statusOf={statusFor(b, MIDORI)} onChange={sid => assign(b, MIDORI, sid)} />}
+                    </SlotCell></td>
+                    <td><SlotCell months={months} keys={b.days} code={OTHER_W} sid={MIDORI === 'w1' ? w2 : w1} isAdmin={isAdmin}>
+                      {tone => <PersonSelect className={tone} value={MIDORI === 'w1' ? w2 : w1} disabled={!isAdmin} people={forOncall(people, MIDORI === 'w1' ? w2 : w1)} statusOf={statusFor(b, OTHER_W)} onChange={sid => assign(b, OTHER_W, sid)} />}
+                    </SlotCell></td>
                   </Fragment>}
                   <td>{b.isFirstSat
-                    ? <PersonSelect value={kin} disabled={!isAdmin} people={people.filter(s => s.ueda || s.id === kin)} placeholder="なし"
-                        statusOf={s => (s.id === w1 || s.id === w2) ? '週末当番' : isNg(months, b.satKey, s.id) ? '✖' : ''}
-                        onChange={sid => assignDay(b.satKey, 'kinen', sid)} />
+                    ? <SlotCell months={months} keys={[b.satKey]} code="kinen" sid={kin} isAdmin={isAdmin}>
+                        {tone => <PersonSelect className={tone} value={kin} disabled={!isAdmin} people={people.filter(s => s.ueda || s.id === kin)} placeholder="なし"
+                          statusOf={s => (s.id === w1 || s.id === w2) ? '週末当番' : isNg(months, b.satKey, s.id) ? '✖' : ''}
+                          onChange={sid => assignDay(b.satKey, 'kinen', sid)} />}
+                      </SlotCell>
                     : <span className="muted">—</span>}</td>
                   <td>{b.isSecondSat
-                    ? <PersonSelect value={ur} disabled={!isAdmin} people={people} placeholder="—"
-                        statusOf={s => { const c = getCode(months, b.satKey, s.id), c2 = getCode(months, b.days[2], s.id); const busy = (c && !['gairai', 'urakami'].includes(c)) || (c2 && !['gairai', 'urakami'].includes(c2)); return `${isNg(months, b.satKey, s.id) || isNg(months, b.days[2], s.id) ? '✖ ' : busy ? '予定あり ' : !wantsUrakami(s) ? '希望なし ' : ''}年${yearCounts[s.id]?.urakami || 0}回`; }}
-                        onChange={sid => assignDay(b.satKey, 'urakami', sid, [b.days[2]])} />
+                    ? <SlotCell months={months} keys={[b.satKey, b.days[2]]} code="urakami" sid={ur} isAdmin={isAdmin}>
+                        {tone => <PersonSelect className={tone} value={ur} disabled={!isAdmin} people={people} placeholder="—"
+                          statusOf={s => { const c = getCode(months, b.satKey, s.id), c2 = getCode(months, b.days[2], s.id); const busy = (c && !['gairai', 'urakami'].includes(c)) || (c2 && !['gairai', 'urakami'].includes(c2)); return `${isNg(months, b.satKey, s.id) || isNg(months, b.days[2], s.id) ? '✖ ' : busy ? '予定あり ' : !wantsUrakami(s) ? '希望なし ' : ''}年${yearCounts[s.id]?.urakami || 0}回`; }}
+                          onChange={sid => assignDay(b.satKey, 'urakami', sid, [b.days[2]])} />}
+                      </SlotCell>
                     : <span className="muted">—</span>}</td>
                   <td>{hasErr ? <span className="pill err">違反 {bi.filter(i => i.level === 'error').length}</span> : bi.length ? <span className="pill warn">注意 {bi.length}</span> : (special || (w1 && w2)) ? <span className="pill ok">OK</span> : <span className="pill">未割当</span>}
                     {bi.slice(0, 3).map((i, n) => <div key={n} className="muted" style={{ color: i.level === 'error' ? 'var(--danger)' : 'var(--warn)' }}>{i.msg.replace(/^[^ ]+ /, '')}</div>)}
@@ -1002,6 +1107,7 @@ function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const people = useMemo(() => listedIn(staff, ym), [staff, ym]);
   const issues = useMemo(() => validate(months, staff, [ym]), [months, staff, ym]);
   const [busy, setBusy] = useState(false);
+  const [clearMode, setClearMode] = useState('draft');
   const rows = keys.filter(k => isTobanDay(k) || (dowOfKey(k) === 1 && !isHolidayKey(k)));
   const dayIssues = (k) => issues.filter(i => i.level !== 'info' && i.key === k && ['toban', 'nakazawa'].some(c => i.msg.includes(codeLabel(c))));
   const stTb = (k) => (s) => isExtOnly(s) ? '外勤のみ' : isOnLeave(s, ym) ? 'シフト外' : isNg(months, k, s.id) ? '✖' : isWish(months, k, s.id) ? '◎希望' : gairaiAround(months, k, s.id, 1) ? '外来' : (getCode(months, k, s.id) && getCode(months, k, s.id) !== 'toban') ? codeLabel(getCode(months, k, s.id)) : '';
@@ -1011,14 +1117,21 @@ function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
     try {
       const { entries, skipped } = draftMonth(months, staff, ym);
       await writeEntries(entries);
-      push(entries.length ? `${fmtYm(ym)} の平日当番・外勤を下書きしました（${entries.length} 件）` : '空いている日はありません', entries.length ? 'success' : 'info');
+      await unlockEntries(entries);
+      const made = entries.filter(e => e.code).length;
+      push(made ? `${fmtYm(ym)} の平日当番・外勤を下書きしました（${made} 件）` : '入れ直す下書きはありません', made ? 'success' : 'info');
       skipped.forEach(s => push(s, 'warn'));
     } catch (e) { push(`下書きに失敗: ${e.message}`, 'error'); }
     setBusy(false);
   };
   const doClear = async () => {
-    if (!confirm(`${fmtYm(ym)} の平日当番と中澤をすべて消しますか？`)) return;
-    await writeEntries(entriesClearCodes(months, staff, keys, ['toban', 'nakazawa']));
+    let entries, label;
+    if (clearMode === 'draft') { entries = entriesClearCodes(months, staff, keys, ['toban', 'nakazawa'], true); label = '下書きの平日当番・中澤'; }
+    else if (clearMode === 'toban') { entries = entriesClearCodes(months, staff, keys, ['toban']); label = '平日当番（確定も含む）'; }
+    else { entries = entriesClearCodes(months, staff, keys, ['toban', 'nakazawa']); label = '平日当番と中澤（確定も含む）'; }
+    if (!confirm(`${fmtYm(ym)} の${label}を消しますか？`)) return;
+    await writeEntries(entries);
+    await unlockEntries(entries);
     push('消去しました', 'info');
   };
   const count = Object.fromEntries(people.map(s => [s.id, keys.filter(k => getCode(months, k, s.id) === 'toban').length]));
@@ -1029,14 +1142,20 @@ function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
         <span className="muted">月〜木 1日1人（金〜日は週末当番）　締切 {fmtMd(deadlineOf(ym, months))}</span>
         <div className="grow" />
         {isAdmin && <Fragment>
-          <button className="btn sm primary" disabled={busy} onClick={doDraft}>空き日を自動下書き</button>
+          <button className="btn sm primary" disabled={busy} onClick={doDraft}>空欄と下書きを自動下書き</button>
+          <select className="sel" value={clearMode} onChange={e => setClearMode(e.target.value)}>
+            <option value="draft">下書きだけ消す（平日当番・中澤）</option>
+            <option value="toban">平日当番を全部消す（確定も含む）</option>
+            <option value="all">中澤も含めて全部消す</option>
+          </select>
           <button className="btn sm danger" onClick={doClear}>この月を消去</button>
         </Fragment>}
       </div>
+      <p className="note">手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。</p>
       <div className="toolbar" style={{ gap: 6 }}>
         {people.filter(s => !isExtOnly(s)).map(s => <span key={s.id} className="pill">{s.name} {count[s.id]}</span>)}
       </div>
-      <table className="list">
+      <table className="list" style={{ minWidth: 760 }}>
         <thead><tr><th>日付</th><th>平日当番</th><th>中澤（月曜・外来チーム）</th><th>状態</th></tr></thead>
         <tbody>
           {rows.map(k => {
@@ -1047,8 +1166,12 @@ function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
             return (
               <tr key={k}>
                 <td className="date">{fmtMd(k)}{isSpecialWeekday(k) && <div><span className="pill warn">別枠 {specialNameOf(k)}・自動下書き対象外</span></div>}</td>
-                <td>{isTobanDay(k) ? <PersonSelect value={tb} disabled={!isAdmin} people={forOncall(people, tb)} statusOf={stTb(k)} onChange={sid => writeEntries(entriesAssignDay(months, staff, k, 'toban', sid))} /> : <span className="muted">—</span>}</td>
-                <td>{dow === 1 ? <PersonSelect value={nz} disabled={!isAdmin} people={people} statusOf={stNz(k)} onChange={sid => writeEntries(entriesAssignDay(months, staff, k, 'nakazawa', sid))} /> : <span className="muted">—</span>}</td>
+                <td>{isTobanDay(k) ? <SlotCell months={months} keys={[k]} code="toban" sid={tb} isAdmin={isAdmin}>
+                  {tone => <PersonSelect className={tone} value={tb} disabled={!isAdmin} people={forOncall(people, tb)} statusOf={stTb(k)} onChange={async sid => { const e = entriesAssignDay(months, staff, k, 'toban', sid); await writeEntries(e); await unlockEntries(e); }} />}
+                </SlotCell> : <span className="muted">—</span>}</td>
+                <td>{dow === 1 ? <SlotCell months={months} keys={[k]} code="nakazawa" sid={nz} isAdmin={isAdmin}>
+                  {tone => <PersonSelect className={tone} value={nz} disabled={!isAdmin} people={people} statusOf={stNz(k)} onChange={async sid => { const e = entriesAssignDay(months, staff, k, 'nakazawa', sid); await writeEntries(e); await unlockEntries(e); }} />}
+                </SlotCell> : <span className="muted">—</span>}</td>
                 <td>{di.length ? di.map((i, n) => <div key={n} className="muted" style={{ color: i.level === 'error' ? 'var(--danger)' : 'var(--warn)' }}>{i.msg.replace(/^[^ ]+ /, '')}</div>) : (tb ? <span className="pill ok">OK</span> : <span className="pill">未割当</span>)}</td>
               </tr>
             );
@@ -1082,7 +1205,7 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
       <p className="note">GW・年末年始の平日（連休中の平日）は自動下書きの対象外なので、ここで当番を個別に決めます。祝日は祝日①②、別枠の週末は週末①②を日ごとに割り当てます（通常の週末のように3日通しの制約はかけません）。{codeLabel(MIDORI_H)}・{codeLabel(MIDORI)}はみどり兼任（大村在住者）です。</p>
       {!items.length && <p className="note">この期間に祝日・別枠はありません。</p>}
       {items.length > 0 && (
-        <table className="list">
+        <table className="list" style={{ minWidth: 820 }}>
           <thead><tr><th>日付</th><th>名称</th><th>①{MIDORI === 'w1' ? '（みどり）' : ''}／平日は当番</th><th>②{MIDORI === 'w2' ? '（みどり）' : ''}</th></tr></thead>
           <tbody>
             {items.map(it => {
@@ -1093,8 +1216,12 @@ function HolidayPanel({ ym, setYm, months, staff, isAdmin, push }) {
                 <tr key={it.k} className={it.special ? 'special' : ''}>
                   <td className="date">{fmtMd(it.k)}</td>
                   <td>{it.label}{it.special ? <span className="pill warn" style={{ marginLeft: 6 }}>{it.special}</span> : ''}</td>
-                  <td><PersonSelect value={v1} disabled={!isAdmin} people={ONCALL_CODES.includes(c1) ? forOncall(people, v1) : people} statusOf={st(it.k, c1)} onChange={sid => writeEntries(entriesAssignDay(months, staff, it.k, c1, sid))} /></td>
-                  <td>{c2 && (it.kind === 'wk' || RULES.holidaySlots >= 2) ? <PersonSelect value={v2} disabled={!isAdmin} people={ONCALL_CODES.includes(c2) ? forOncall(people, v2) : people} statusOf={st(it.k, c2)} onChange={sid => writeEntries(entriesAssignDay(months, staff, it.k, c2, sid))} /> : <span className="muted">—</span>}</td>
+                  <td><SlotCell months={months} keys={[it.k]} code={c1} sid={v1} isAdmin={isAdmin}>
+                    {tone => <PersonSelect className={tone} value={v1} disabled={!isAdmin} people={ONCALL_CODES.includes(c1) ? forOncall(people, v1) : people} statusOf={st(it.k, c1)} onChange={async sid => { const e = entriesAssignDay(months, staff, it.k, c1, sid); await writeEntries(e); await unlockEntries(e); }} />}
+                  </SlotCell></td>
+                  <td>{c2 && (it.kind === 'wk' || RULES.holidaySlots >= 2) ? <SlotCell months={months} keys={[it.k]} code={c2} sid={v2} isAdmin={isAdmin}>
+                    {tone => <PersonSelect className={tone} value={v2} disabled={!isAdmin} people={ONCALL_CODES.includes(c2) ? forOncall(people, v2) : people} statusOf={st(it.k, c2)} onChange={async sid => { const e = entriesAssignDay(months, staff, it.k, c2, sid); await writeEntries(e); await unlockEntries(e); }} />}
+                  </SlotCell> : <span className="muted">—</span>}</td>
                 </tr>
               );
             })}
@@ -1198,7 +1325,7 @@ function MyPanel({ ym, setYm, months, staff, user, actions, push }) {
             <button key={k} className={cls} onClick={() => onDay(k)}>
               <div className="mydn">{dayOfKey(k)}{hol && <span className="myhol">{hol}</span>}</div>
               <div className="mybody">
-                {st.kind === 'assigned' && <Fragment><CodeChip code={st.code} small={codeLabel(st.code).length > 3} /><div className="muted" style={{ fontSize: 9 }}>割当済</div></Fragment>}
+                {st.kind === 'assigned' && <Fragment><CodeChip code={st.code} small={codeLabel(st.code).length > 3} faint={!isLocked(months, k, me.id)} /><div className="muted" style={{ fontSize: 9 }}>{isLocked(months, k, me.id) ? '確定' : '下書き'}</div></Fragment>}
                 {st.kind === 'blocked' && (st.code ? <CodeChip code={st.code} small={codeLabel(st.code).length > 3} /> : <span className="muted" style={{ fontSize: 10 }}>{st.why}<br />週末×</span>)}
                 {st.kind === 'gairai' && <Fragment><CodeChip code="gairai" small />{st.pref === 'ng' ? <span className="ng mark">✖</span> : st.pref === 'wish' ? <span className="wish mark">◎</span> : null}</Fragment>}
                 {st.kind === 'free' && (st.pref === 'ng' ? <span className="ng mark">✖</span> : st.pref === 'wish' ? <span className="wish mark">◎</span> : <span className="ok mark">○</span>)}
@@ -1611,6 +1738,7 @@ function App() {
       if (code === 'tochoku' && !getCode(months, next, sid)) entries.push({ ym: ymOfKey(next), sid, d: dayOfKey(next), code: 'ake' });
       if (prev === 'tochoku' && code !== 'tochoku' && getCode(months, next, sid) === 'ake') entries.push({ ym: ymOfKey(next), sid, d: dayOfKey(next), code: null });
       await writeEntries(entries);
+      await unlockEntries(entries);
     },
     setTeam: (sid, team) => patchMonth(ym, { teams: { [sid]: team || FV.delete() } }),
     setLeader: (sid, on) => patchMonth(ym, { leaders: { [sid]: on ? true : FV.delete() } }),
@@ -1627,7 +1755,9 @@ function App() {
     draftMonth: async () => {
       const { entries, skipped } = draftMonth(months, staff, ym);
       await writeEntries(entries);
-      push(entries.length ? `平日当番・外勤を下書きしました（${entries.length} 件）` : '空いている日はありません', entries.length ? 'success' : 'info');
+      await unlockEntries(entries);
+      const made = entries.filter(e => e.code).length;
+      push(made ? `平日当番・外勤を下書きしました（${made} 件）` : '入れ直す下書きはありません', made ? 'success' : 'info');
       skipped.forEach(s => push(s, 'warn'));
     },
     syncCalendar: async () => {
