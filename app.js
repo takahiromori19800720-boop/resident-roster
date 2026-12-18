@@ -438,6 +438,7 @@ function draftWeekends(months, staff, startYm, count) {
     const eligible = (sid, slot) => b.days.every(k => weekendCellFree(local, k, sid, slot)) &&
       !tochokuBefore(local, b.days[0], sid) &&
       !gairaiWeekendMiddle(local, b, sid);
+    const monthLoad = (sid) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && ['w1', 'w2'].includes(getCode(local, k, sid))).length;
     const score = (sid) => (counts[sid]?.w || 0) + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
     const pick = (cands) => shuffle(cands).sort((x, y) => score(x) - score(y))[0];
 
@@ -456,6 +457,10 @@ function draftWeekends(months, staff, startYm, count) {
           const diff = cands.filter(sid => teamOf(local, b.ym, sid) !== ot);
           if (diff.length) cands = diff;   // ② その中で別チーム。いなければ連続回避を優先して同チームでも入れる
         }
+      }
+      if (cands.length) {
+        const min = Math.min(...cands.map(monthLoad));
+        cands = cands.filter(sid => monthLoad(sid) === min);   // ③ 同じ月の回数が少ない人
       }
       const chosen = pick(cands);
       if (!chosen) { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：候補なし`); return; }
@@ -1141,7 +1146,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選びます。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
