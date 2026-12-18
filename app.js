@@ -399,13 +399,16 @@ function draftWeekends(months, staff, startYm, count) {
       let cands = pool.filter(s => !isExtOnly(s) && eligible(s.id, slot)).map(s => s.id);
       if (slot === MIDORI) cands = cands.filter(sid => staff.find(s => s.id === sid)?.omura);
       const other = cur[slot === 'w1' ? 'w2' : 'w1'];
-      if (other) {
-        cands = cands.filter(sid => sid !== other);
-        const ot = teamOf(local, b.ym, other);
-        if (ot) cands = cands.filter(sid => teamOf(local, b.ym, sid) !== ot);
-      }
+      if (other) cands = cands.filter(sid => sid !== other);
       const rested = cands.filter(sid => !prevPair.has(sid));
-      if (rested.length) cands = rested;   // 前の週末に入った人は、他に候補がいれば外す
+      if (rested.length) cands = rested;   // ① 2週連続を先に避ける。避けられる人がいるときだけ外す
+      if (other) {
+        const ot = teamOf(local, b.ym, other);
+        if (ot) {
+          const diff = cands.filter(sid => teamOf(local, b.ym, sid) !== ot);
+          if (diff.length) cands = diff;   // ② その中で別チーム。いなければ連続回避を優先して同チームでも入れる
+        }
+      }
       const chosen = pick(cands);
       if (!chosen) { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：候補なし`); return; }
       b.days.forEach(k => put(k, chosen, slot));
@@ -1090,7 +1093,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。自動下書きは、2週連続を先に避け、その次に別チームを選びます。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整します。</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
