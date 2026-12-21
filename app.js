@@ -228,21 +228,37 @@ const gairaiAround = (months, k, sid, r = 1) => {
 };
 const GAIRAI_DUTY = ['toban', 'w1', 'w2', 'h1', 'h2'];
 const dayGap = (a, b) => Math.round((fromKey(b) - fromKey(a)) / 86400000);
-/* 外来の連続期間。月曜だけ空いている2週は1つの期間とみなす。週末当番で上書きされた日も、前後が外来なら期間に含める */
+/* 外来の連続期間。月曜だけ空いている2週は1つの期間とみなす。当番で上書きされた日と、前後が外来の空白の週末も含める */
 function gairaiPeriods(months, sid) {
   const yms = Object.keys(months || {}).sort();
   if (!yms.length) return [];
   const from = `${yms[0]}-01`, to = monthKeys(yms[yms.length - 1]).slice(-1)[0];
   const marks = new Set();
+  const cover = (k) => {
+    const c = getCode(months, k, sid);
+    return !c || c === 'gairai' || GAIRAI_DUTY.includes(c) || c === 'nakazawa' || c === 'urakami' || c === 'kinen';
+  };
   for (let k = from; k <= to; k = keyPlus(k, 1)) if (getCode(months, k, sid) === 'gairai') marks.add(k);
   for (let sat = from; sat <= to; sat = keyPlus(sat, 1)) {
     if (dowOfKey(sat) !== 6) continue;
     const days = [keyPlus(sat, -1), sat, keyPlus(sat, 1)];
     const duty = days.some(d => GAIRAI_DUTY.includes(getCode(months, d, sid)));
-    const touch = days.some(d => getCode(months, d, sid) === 'gairai')
-      || getCode(months, keyPlus(days[0], -1), sid) === 'gairai'
-      || getCode(months, keyPlus(days[2], 1), sid) === 'gairai';
-    if (duty && touch) days.forEach(d => { if (d >= from && d <= to) marks.add(d); });
+    const blank = days.every(d => (d < from || d > to) || !getCode(months, d, sid));
+    const left = marks.has(keyPlus(days[0], -1)) || getCode(months, keyPlus(days[0], -1), sid) === 'gairai';
+    const right = marks.has(keyPlus(days[2], 1)) || getCode(months, keyPlus(days[2], 1), sid) === 'gairai';
+    const touch = days.some(d => getCode(months, d, sid) === 'gairai') || left || right;
+    if ((duty && touch) || (blank && left && right && days.every(d => d < from || d > to || cover(d))))
+      days.forEach(d => { if (d >= from && d <= to) marks.add(d); });
+  }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (let k = from; k <= to; k = keyPlus(k, 1)) {
+      if (marks.has(k)) continue;
+      const c = getCode(months, k, sid);
+      if (!(GAIRAI_DUTY.includes(c) || c === 'nakazawa' || c === 'urakami' || c === 'kinen')) continue;
+      if (marks.has(keyPlus(k, -1)) || marks.has(keyPlus(k, 1))) { marks.add(k); grew = true; }
+    }
   }
   const periods = [];
   [...marks].sort().forEach(k => {
@@ -272,6 +288,20 @@ const weekendCellFree = (months, k, sid, code) => {
   return (!c || c === code || c === 'gairai') && !isNg(months, k, sid);
 };
 const restoredDutyCode = (months, k, sid) => gairaiPeriods(months, sid).some(p => k >= p.start && k <= p.end) ? 'gairai' : null;
+const fairnessYearIds = (staff, fy) => new Set(staff.filter(s => s.status === 'active' && !s.noDuty && !isExtOnly(s) && fiscalMonths(fy).every(m => isStaffActiveIn(s, m))).map(s => s.id));
+function healGairaiEntries(months, staff, keys) {
+  const local = JSON.parse(JSON.stringify(months));
+  const entries = [];
+  keys.forEach(k => staff.forEach(s => {
+    if (getCode(months, k, s.id)) return;
+    if (restoredDutyCode(months, k, s.id) !== 'gairai') return;
+    const ym = ymOfKey(k), d = String(dayOfKey(k));
+    if (!local[ym]) local[ym] = {}; if (!local[ym].cells) local[ym].cells = {}; if (!local[ym].cells[s.id]) local[ym].cells[s.id] = {};
+    local[ym].cells[s.id][d] = 'gairai';
+    entries.push({ ym, sid: s.id, d: Number(d), code: 'gairai' });
+  }));
+  return { local, entries };
+}
 
 /* ───────── Counts (年度: 4月〜3月) ───────── */
 function countsFor(months, staff, fy) {
@@ -437,9 +467,10 @@ const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0;
 
 /* 週末当番の下書き（確定枠は残し、空欄と下書きを埋める） */
 function draftWeekends(months, staff, startYm, count) {
-  const entries = [];
   const skipped = [];
-  const local = JSON.parse(JSON.stringify(months));            // 仮置き用コピー
+  const healed = healGairaiEntries(months, staff, rangeYms(startYm, count).flatMap(monthKeys));
+  const entries = healed.entries;
+  const local = healed.local;            // 仮置き用コピー
   const put = (k, sid, code) => {
     const ym = ymOfKey(k), d = String(dayOfKey(k));
     if (!local[ym]) local[ym] = {}; if (!local[ym].cells) local[ym].cells = {}; if (!local[ym].cells[sid]) local[ym].cells[sid] = {};
@@ -465,6 +496,8 @@ function draftWeekends(months, staff, startYm, count) {
   });
   const counts = countsFor(local, staff, fy);
   const slotCounts = Object.fromEntries(staff.map(s => [s.id, { w1: counts[s.id]?.w1 || 0, w2: counts[s.id]?.w2 || 0 }]));
+  const fairIds = fairnessYearIds(staff, fy);
+  const sum12 = (sid) => (slotCounts[sid]?.w1 || 0) + (slotCounts[sid]?.w2 || 0) + (counts[sid]?.h1 || 0) + (counts[sid]?.h2 || 0);
   const prevBlock = weekendBlocks(addMonths(startYm, -1), 1).pop();
   let prevPair = prevBlock ? new Set([...holdersOf(months, prevBlock.satKey, 'w1', staff), ...holdersOf(months, prevBlock.satKey, 'w2', staff)]) : new Set();
 
@@ -477,7 +510,7 @@ function draftWeekends(months, staff, startYm, count) {
       !gairaiWeekendMiddle(local, b, sid);
     const monthLoad = (sid) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && ['w1', 'w2'].includes(getCode(local, k, sid))).length;
     const monthSlotLoad = (sid, slot) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && getCode(local, k, sid) === slot).length;
-    const score = (sid, slot) => (slotCounts[sid]?.[slot] || 0) + (counts[sid]?.w || 0) * 0.25 + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
+    const score = (sid, slot) => (fairIds.has(sid) ? sum12(sid) : 0) + (slotCounts[sid]?.[slot] || 0) + (counts[sid]?.w || 0) * 0.25 + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
     const pick = (cands, slot) => shuffle(cands).sort((x, y) => score(x, slot) - score(y, slot))[0];
 
     const order = MIDORI === 'w1' ? ['w1', 'w2'] : ['w2', 'w1'];
@@ -501,12 +534,19 @@ function draftWeekends(months, staff, startYm, count) {
         cands = cands.filter(sid => monthLoad(sid) === min);   // ③ 同じ月の回数が少ない人
       }
       if (cands.length) {
+        const fairPool = cands.filter(sid => fairIds.has(sid));
+        if (fairPool.length) {
+          const minSum = Math.min(...fairPool.map(sum12));
+          cands = cands.filter(sid => !fairIds.has(sid) || sum12(sid) === minSum);   // ④ 年度の①＋②が少ない人。在籍が短い人・シフト外の人は比べない
+        }
+      }
+      if (cands.length) {
         const minSlotMonth = Math.min(...cands.map(sid => monthSlotLoad(sid, slot)));
-        cands = cands.filter(sid => monthSlotLoad(sid, slot) === minSlotMonth);   // ④ 同じ月の①または②が少ない人
+        cands = cands.filter(sid => monthSlotLoad(sid, slot) === minSlotMonth);   // ⑤ 同じ月の①または②が少ない人
       }
       if (cands.length) {
         const minSlot = Math.min(...cands.map(sid => slotCounts[sid]?.[slot] || 0));
-        cands = cands.filter(sid => (slotCounts[sid]?.[slot] || 0) === minSlot);   // ⑤ 年度の①または②が少ない人
+        cands = cands.filter(sid => (slotCounts[sid]?.[slot] || 0) === minSlot);   // ⑥ 年度の①または②が少ない人
       }
       const chosen = pick(cands, slot);
       if (!chosen) { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：候補なし`); return; }
@@ -521,9 +561,10 @@ function draftWeekends(months, staff, startYm, count) {
 
 /* 平日当番・中澤・浦上・記念の下書き（1か月。確定枠は残し、空欄と下書きを埋める） */
 function draftMonth(months, staff, ym) {
-  const entries = [];
   const skipped = [];
-  const local = JSON.parse(JSON.stringify(months));
+  const healed = healGairaiEntries(months, staff, monthKeys(ym));
+  const entries = healed.entries;
+  const local = healed.local;
   const put = (k, sid, code) => {
     const y = ymOfKey(k), d = String(dayOfKey(k));
     if (!local[y]) local[y] = {}; if (!local[y].cells) local[y].cells = {}; if (!local[y].cells[sid]) local[y].cells[sid] = {};
@@ -533,8 +574,10 @@ function draftMonth(months, staff, ym) {
   const pool = activeIn(staff, ym);
   const release = (k, sid) => {
     const y = ymOfKey(k), d = String(dayOfKey(k));
-    if (local[y]?.cells?.[sid]) delete local[y].cells[sid][d];
-    entries.push({ ym: y, sid, d: Number(d), code: null });
+    const back = restoredDutyCode(local, k, sid);
+    if (!local[y]) local[y] = {}; if (!local[y].cells) local[y].cells = {}; if (!local[y].cells[sid]) local[y].cells[sid] = {};
+    if (back) local[y].cells[sid][d] = back; else delete local[y].cells[sid][d];
+    entries.push({ ym: y, sid, d: Number(d), code: back });
   };
   const kept = (k, code, sid) => getCode(local, k, sid) === code && isLocked(local, k, sid);
   monthKeys(ym).forEach(k => {
@@ -1223,7 +1266,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。そのうえで、週末①と週末②の回数がそれぞれ偏らないようにします。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。そのうえで、年度の①＋②合計が偏らないようにし、週末①と週末②の回数もそれぞれ偏らないようにします。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
