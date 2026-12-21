@@ -279,6 +279,11 @@ const gairaiWeekendEdge = (months, b, sid) => {
     return overlaps || justBefore;
   });
 };
+/* 同じチームで、どちらかが外来の前後の週末なら入れない。別チーム同士の前後は可 */
+const sameTeamGairaiEdge = (months, b, a, c) => {
+  const ta = teamOf(months, b.ym, a), tc = teamOf(months, b.ym, c);
+  return !!(a && c && ta && ta === tc && (gairaiWeekendEdge(months, b, a) || gairaiWeekendEdge(months, b, c)));
+};
 const gairaiDayKind = (months, k, sid) => {
   const periods = gairaiPeriods(months, sid);
   if (periods.some(p => p.start < k && p.end > k)) return '中日';
@@ -373,8 +378,12 @@ function validate(months, staff, yms) {
     const midori = MIDORI === 'w1' ? a : w2[0];
     if (midori && !byId[midori]?.omura) add('error', b.satKey, midori, `${fmtMd(b.satKey)} ${nameOf(midori)} はみどりグループ希望ではありません（${codeLabel(MIDORI)}はみどり兼任・大村市在住者）`);
     w2.forEach(c => {
-      if (a && teamOf(months, b.ym, a) && teamOf(months, b.ym, a) === teamOf(months, b.ym, c))
-        add('error', b.satKey, c, `${fmtMd(b.satKey)} ${nameOf(a)} と ${nameOf(c)} が同じチーム（${teamOf(months, b.ym, a)}）です`);
+      if (a && teamOf(months, b.ym, a) && teamOf(months, b.ym, a) === teamOf(months, b.ym, c)) {
+        if (sameTeamGairaiEdge(months, b, a, c))
+          add('error', b.satKey, c, `${fmtMd(b.satKey)} ${nameOf(a)} と ${nameOf(c)} は同じチームで、外来の前後の週末です`);
+        else
+          add('error', b.satKey, c, `${fmtMd(b.satKey)} ${nameOf(a)} と ${nameOf(c)} が同じチーム（${teamOf(months, b.ym, a)}）です`);
+      }
     });
     [['w1', w1], ['w2', w2]].forEach(([slot, ids]) => ids.forEach(sid => {
       if (!isStaffActiveIn(byId[sid], b.ym)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は${isOnLeave(byId[sid], b.ym) ? 'シフト外の期間' : '在籍期間外'}です`);
@@ -386,8 +395,11 @@ function validate(months, staff, yms) {
       });
       if (gairaiWeekendBetween(months, b, sid))
         add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来の中日の週末です`);
-      else if (gairaiWeekendEdge(months, b, sid))
-        add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来の前後の週末です`);
+      else if (gairaiWeekendEdge(months, b, sid)) {
+        const blocked = (sid === a && w2.some(c => sameTeamGairaiEdge(months, b, a, c)))
+          || (a && w2.includes(sid) && sameTeamGairaiEdge(months, b, a, sid));
+        if (!blocked) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来の前後の週末です`);
+      }
       if (tochokuBefore(months, b.days[0], sid)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は木曜当直（金曜の申し送りがあるため週末当番不可）`);
       if (prevPair && prevPair.has(sid)) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は2週連続の週末当番です`);
     }));
@@ -546,11 +558,26 @@ function draftWeekends(months, staff, startYm, count) {
       if (rested.length) cands = rested;   // ① 2週連続を先に避ける。避けられる人がいるときだけ外す
       const awayFromMiddle = cands.filter(sid => !gairaiWeekendBetween(local, b, sid));
       if (awayFromMiddle.length) cands = awayFromMiddle;   // ② 連続を避けたうえで、外来の中日は他に入れる人がいれば外す。前後は可
+      if (!other) {
+        const otherSlot = slot === 'w1' ? 'w2' : 'w1';
+        const partners = pool.filter(s => !isExtOnly(s) && eligible(s.id, otherSlot) && (otherSlot !== MIDORI || s.omura)).map(s => s.id);
+        const pairable = cands.filter(sid => partners.some(pid => pid !== sid && !sameTeamGairaiEdge(local, b, sid, pid)));
+        if (pairable.length) cands = pairable;   // 相手が同じチームかつ外来前後にしかならない人は、先に外す
+      }
       if (other) {
+        const open = cands.filter(sid => !sameTeamGairaiEdge(local, b, other, sid));
+        if (open.length) cands = open;
+        else {
+          const relaxed = pool.filter(s => !isExtOnly(s) && eligible(s.id, slot)).map(s => s.id)
+            .filter(sid => sid !== other && !sameTeamGairaiEdge(local, b, other, sid));
+          const relaxedMidori = slot === MIDORI ? relaxed.filter(sid => staff.find(s => s.id === sid)?.omura) : relaxed;
+          if (relaxedMidori.length) cands = relaxedMidori;   // 同じチームかつ外来前後は入れない。連続や中日よりこちらを優先して外す
+          else { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：同じチームで外来前後になるため候補なし`); return; }
+        }
         const ot = teamOf(local, b.ym, other);
         if (ot) {
           const diff = cands.filter(sid => teamOf(local, b.ym, sid) !== ot);
-          if (diff.length) cands = diff;   // ③ その中で別チーム。いなければ連続回避を優先して同チームでも入れる
+          if (diff.length) cands = diff;   // ③ その中で別チーム。外来前後でなければ、いなければ同チームでも入れる
         }
       }
       const clearNear = cands.filter(sid => !nearHolidayOrUrakami(local, b, sid));
@@ -1331,7 +1358,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。自動下書きは、2週連続を先に避けます。そのうえで外来の前後の週末は入れられます。ほかに入れる人がいないときだけ、外来の中日にも入れます。月をまたぐ場合も同じです。前後と中日に入ったときは注意が出ます。その次に別チームを選びます。そのうえで、祝日当番（GW・SW・年末年始を除く）や浦上の前後の週はなるべく外し、週末①または週末②が少ない人を優先し、週末①と週末②の合計が偏らないようにします。祝日の回数は、この比較に含めません。同じ月の回数は、そのあとで見ます。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。自動下書きは、2週連続を先に避けます。そのうえで外来の前後の週末は、別チーム同士なら入れられます。同じチームで外来の前後の週末には入れません。ほかに入れる人がいないときだけ、外来の中日にも入れます。月をまたぐ場合も同じです。前後と中日に入ったときは注意が出ます。その次に別チームを選びます。そのうえで、祝日当番（GW・SW・年末年始を除く）や浦上の前後の週はなるべく外し、週末①または週末②が少ない人を優先し、週末①と週末②の合計が偏らないようにします。祝日の回数は、この比較に含めません。同じ月の回数は、そのあとで見ます。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
       <div className="toolbar" style={{ gap: 6 }}>
         <span className="muted">{codeLabel('w1')}</span>
         {people.map(s => <span key={s.id} className="pill">{s.name} {w1Count[s.id]}</span>)}
