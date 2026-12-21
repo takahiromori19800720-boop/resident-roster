@@ -385,7 +385,6 @@ function validate(months, staff, yms) {
       ur.forEach(sid => {
         if (!urSun.includes(sid)) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} の浦上が日曜に入っていません`);
         if (isNg(months, b.satKey, sid) || isNg(months, b.days[2], sid)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} の不可日（✖）に浦上が入っています`);
-        if (tochokuBefore(months, b.days[0], sid)) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は木曜当直です（浦上）`);
         if (!wantsUrakami(byId[sid])) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は浦上病院の希望者ではありません`);
       });
     } else {
@@ -628,7 +627,7 @@ function draftMonth(months, staff, ym) {
       const sun = keyPlus(k, 1);
       const okCode = (c) => ['', 'gairai', 'urakami'].includes(c);
       const cands = pool.filter(s => wantsUrakami(s) && okCode(getCode(local, k, s.id)) && okCode(getCode(local, sun, s.id))
-        && !isNg(local, k, s.id) && !isNg(local, sun, s.id) && !tochokuBefore(local, keyPlus(k, -1), s.id)).map(s => s.id);
+        && !isNg(local, k, s.id) && !isNg(local, sun, s.id)).map(s => s.id);
       const c = pick(cands, 'urakami', k);
       if (c) { put(k, c, 'urakami'); put(sun, c, 'urakami'); mc[c].urakami++; } else skipped.push(`${fmtMd(k)} 浦上：候補なし（全員が✖か予定あり）`);
     }
