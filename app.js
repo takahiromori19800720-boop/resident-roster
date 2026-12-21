@@ -1197,6 +1197,12 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const [busy, setBusy] = useState(false);
   const [clearMode, setClearMode] = useState('draft-w');
   const blockIssues = (b) => issues.filter(i => i.level !== 'info' && (i.key === b.satKey || b.days.includes(i.key)));
+  const people = [];
+  const seen = new Set();
+  yms.forEach(m => listedIn(staff, m).forEach(s => { if (seen.has(s.id) || isExtOnly(s)) return; seen.add(s.id); people.push(s); }));
+  const slotCount = (code) => Object.fromEntries(people.map(s => [s.id, blocks.filter(b => getCode(months, b.satKey, s.id) === code).length]));
+  const w1Count = slotCount('w1');
+  const w2Count = slotCount('w2');
 
   const assign = async (b, slot, sid) => {
     const entries = entriesAssignBlock(months, staff, b, slot, sid);
@@ -1267,6 +1273,14 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
         </Fragment>}
       </div>
       <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。そのうえで、年度の①＋②合計が偏らないようにし、週末①と週末②の回数もそれぞれ偏らないようにします。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
+      <div className="toolbar" style={{ gap: 6 }}>
+        <span className="muted">{codeLabel('w1')}</span>
+        {people.map(s => <span key={s.id} className="pill">{s.name} {w1Count[s.id]}</span>)}
+      </div>
+      <div className="toolbar" style={{ gap: 6 }}>
+        <span className="muted">{codeLabel('w2')}</span>
+        {people.map(s => <span key={s.id} className="pill">{s.name} {w2Count[s.id]}</span>)}
+      </div>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
