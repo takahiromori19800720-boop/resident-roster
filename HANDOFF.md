@@ -46,7 +46,7 @@ dev/
 | firebase 10.12.2 **compat**（gstatic） | Firestore / Auth | `firebase.firestore()` のコンパット API。モジュラー API ではない |
 | Google Identity Services + gapi（calendar v3） | カレンダー同期 | OAuth トークンは implicit flow（毎回同意画面が出ることがある） |
 | xlsx-js-style 1.2.0（jsDelivr） | 当番シフト Excel（セルの色付き） | SheetJS 互換 API + `cell.s` でスタイル |
-| html2canvas 1.4.1 / jsPDF 2.5.2（jsDelivr） | 月間勤務表 PDF | 氏名×日付の色付き表を画像化して、月〜木と金〜日に分けた A4 縦で保存 |
+| html2canvas 1.4.1 / jsPDF 2.5.2（jsDelivr） | 月間勤務表 PDF | 氏名×日付の色付き表を画像化して、A4 横1枚に収めて保存 |
 | BIZ UDPGothic（Google Fonts） | 表示フォント | |
 
 ---
