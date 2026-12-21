@@ -1790,13 +1790,7 @@ function StatsPanel({ months, staff, ym }) {
     if (key === 'sum2') return (c.w2 || 0) + (c.h2 || 0);
     return c[key] || 0;
   };
-  const spread = (key) => {
-    let base = dutyKeys.includes(key) ? people.filter(s => !isExtOnly(s)) : people;
-    if ((key === 'w1' && MIDORI === 'w1') || (key === 'h1' && MIDORI_H === 'h1') || (key === 'sum1' && MIDORI === 'w1')) base = base.filter(s => s.omura);
-    if ((key === 'w2' && MIDORI === 'w2') || (key === 'h2' && MIDORI_H === 'h2') || (key === 'sum2' && MIDORI === 'w2')) base = base.filter(s => s.omura);
-    const v = base.map(s => countOf(s.id, key));
-    return v.length ? Math.max(...v) - Math.min(...v) : 0;
-  };
+  const totalOf = (key) => people.reduce((n, s) => n + ((isExtOnly(s) && dutyKeys.includes(key)) ? 0 : countOf(s.id, key)), 0);
   return (
     <div className="page">
       <div className="toolbar">
@@ -1811,7 +1805,7 @@ function StatsPanel({ months, staff, ym }) {
         <thead><tr><th>氏名</th>{cols.map(([k, l]) => <th key={k} style={{ textAlign: 'right' }}>{l}</th>)}</tr></thead>
         <tbody>
           {people.map(s => <tr key={s.id}><td>{s.name}{isExtOnly(s) ? <span className="pill" style={{ marginLeft: 6 }}>外勤</span> : null}</td>{cols.map(([k]) => <td key={k} className="num">{isExtOnly(s) && dutyKeys.includes(k) ? '—' : countOf(s.id, k)}</td>)}</tr>)}
-          <tr><td className="muted">最大−最小</td>{cols.map(([k]) => <td key={k} className="num muted">{spread(k)}</td>)}</tr>
+          <tr><td>合計</td>{cols.map(([k]) => <td key={k} className="num">{totalOf(k)}</td>)}</tr>
         </tbody>
       </table>
     </div>
