@@ -794,36 +794,54 @@ const PDF_FILL = {
   gsapo: ['#6B4423', '#FFFFFF'],
   junya: ['#6B4423', '#FFFFFF'],
 };
-async function exportMonthPdf(ym, months, staff) {
-  if (typeof window.html2canvas !== 'function' || !window.jspdf?.jsPDF) throw new Error('PDF用の読み込みが終わっていません。少し待って再試行してください');
+function pdfWeekChunks(keys) {
+  const chunks = [];
+  let i = 0;
+  while (i < keys.length) {
+    const dow = dowOfKey(keys[i]);
+    const weekdayHalf = dow >= 1 && dow <= 4;
+    let end = i + 1;
+    while (end < keys.length) {
+      const d = dowOfKey(keys[end]);
+      const sameHalf = weekdayHalf ? (d >= 1 && d <= 4) : (d === 5 || d === 6 || d === 0);
+      if (!sameHalf) break;
+      end++;
+    }
+    chunks.push(keys.slice(i, end));
+    i = end;
+  }
+  return chunks;
+}
+function pdfWeekSheet(ym, months, staff, keys, page, pages) {
   const { y, m } = parseYm(ym);
-  const keys = monthKeys(ym);
   const people = listedIn(staff, ym);
-  const border = '1px solid #C5C5C5';
+  const border = '1px solid #B0B0B0';
+  const nameW = 136, dayW = 84;
   const head = document.createElement('div');
-  head.style.cssText = 'background:#fff;color:#111;width:1580px;padding:16px 18px 14px;font-family:"BIZ UDPGothic",sans-serif;';
+  head.style.cssText = `background:#fff;color:#111;width:${nameW + keys.length * dayW}px;padding:8px;box-sizing:border-box;font-family:"BIZ UDPGothic",sans-serif;`;
+  const from = keys[0], to = keys[keys.length - 1];
   const title = document.createElement('div');
-  title.textContent = `${y}年${m + 1}月　NMCレジデント勤務表`;
-  title.style.cssText = 'font-size:22px;font-weight:700;margin:0 0 10px;';
+  title.style.cssText = 'font-size:20px;font-weight:700;line-height:1.3;margin:0 0 6px;';
+  title.innerHTML = `${y}年${m + 1}月 NMCレジデント勤務表<br>${m + 1}/${dayOfKey(from)}（${dowJP[dowOfKey(from)]}）〜${m + 1}/${dayOfKey(to)}（${dowJP[dowOfKey(to)]}）　${page}/${pages}`;
   head.appendChild(title);
   const table = document.createElement('table');
   table.style.cssText = 'border-collapse:collapse;width:100%;table-layout:fixed;';
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
   const corner = document.createElement('th');
-  corner.style.cssText = `border:${border};background:#fff;width:118px;height:36px;`;
+  corner.style.cssText = `border:${border};background:#fff;width:${nameW}px;height:46px;`;
   hr.appendChild(corner);
   keys.forEach(k => {
     const dow = dowOfKey(k);
     const hol = dow === 0 || isHolidayKey(k);
     const th = document.createElement('th');
-    th.style.cssText = `border:${border};background:${hol ? '#FDECEC' : dow === 6 ? '#E8F1FB' : '#fff'};color:${hol ? '#C62828' : dow === 6 ? '#1565C0' : '#222'};font-weight:700;padding:2px 0;line-height:1.15;`;
+    th.style.cssText = `border:${border};background:${hol ? '#FDECEC' : dow === 6 ? '#E8F1FB' : '#fff'};color:${hol ? '#C62828' : dow === 6 ? '#1565C0' : '#222'};font-weight:700;width:${dayW}px;padding:4px 0;line-height:1.15;`;
     const num = document.createElement('div');
     num.textContent = String(dayOfKey(k));
-    num.style.cssText = 'font-size:13px;';
+    num.style.cssText = 'font-size:22px;';
     const dw = document.createElement('div');
     dw.textContent = dowJP[dow];
-    dw.style.cssText = 'font-size:10px;font-weight:400;';
+    dw.style.cssText = 'font-size:16px;font-weight:500;';
     th.appendChild(num); th.appendChild(dw);
     hr.appendChild(th);
   });
@@ -834,39 +852,50 @@ async function exportMonthPdf(ym, months, staff) {
     const tr = document.createElement('tr');
     const name = document.createElement('td');
     name.textContent = shortName(s.name);
-    name.style.cssText = `border:${border};background:#fff;font-weight:700;font-size:13px;text-align:left;padding:0 8px;height:34px;white-space:nowrap;`;
+    name.style.cssText = `border:${border};background:#fff;font-weight:700;font-size:18px;text-align:left;padding:0 8px;height:48px;white-space:nowrap;`;
     tr.appendChild(name);
     keys.forEach(k => {
       const td = document.createElement('td');
       const code = getCode(months, k, s.id);
       const fill = code ? PDF_FILL[code] : null;
-      td.style.cssText = `border:${border};background:${fill ? fill[0] : '#fff'};color:${fill ? fill[1] : '#C62828'};text-align:center;vertical-align:middle;font-weight:700;font-size:${code === 'yakan' ? 9 : 11}px;line-height:1.15;padding:1px;height:34px;`;
-      td.textContent = code ? codeLabel(code) : (isNg(months, k, s.id) ? '×' : '');
+      const label = code ? codeLabel(code) : (isNg(months, k, s.id) ? '×' : '');
+      td.style.cssText = `border:${border};background:${fill ? fill[0] : '#fff'};color:${fill ? fill[1] : '#C62828'};text-align:center;vertical-align:middle;font-weight:700;font-size:${label.length > 3 ? 14 : 18}px;line-height:1.15;padding:2px;height:48px;white-space:nowrap;`;
+      td.textContent = label;
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
   });
   table.appendChild(tbody);
   head.appendChild(table);
-  head.style.position = 'fixed';
-  head.style.left = '-20000px';
-  head.style.top = '0';
-  document.body.appendChild(head);
-  try {
-    const canvas = await window.html2canvas(head, { scale: 2, backgroundColor: '#ffffff' });
-    const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    const pageH = pdf.internal.pageSize.getHeight();
-    const margin = 8;
-    let imgW = pageW - margin * 2;
-    let imgH = canvas.height * imgW / canvas.width;
-    if (imgH > pageH - margin * 2) { imgH = pageH - margin * 2; imgW = canvas.width * imgH / canvas.height; }
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, imgW, imgH);
-    pdf.save(`NMCレジデント勤務表_${y}${pad2(m + 1)}.pdf`);
-  } finally {
-    head.remove();
+  return head;
+}
+async function exportMonthPdf(ym, months, staff) {
+  if (typeof window.html2canvas !== 'function' || !window.jspdf?.jsPDF) throw new Error('PDF用の読み込みが終わっていません。少し待って再試行してください');
+  const { y, m } = parseYm(ym);
+  const chunks = pdfWeekChunks(monthKeys(ym));
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const margin = 5;
+  for (let i = 0; i < chunks.length; i++) {
+    const head = pdfWeekSheet(ym, months, staff, chunks[i], i + 1, chunks.length);
+    head.style.position = 'fixed';
+    head.style.left = '-20000px';
+    head.style.top = '0';
+    document.body.appendChild(head);
+    try {
+      const canvas = await window.html2canvas(head, { scale: 2, backgroundColor: '#ffffff' });
+      if (i) pdf.addPage();
+      let imgW = pageW - margin * 2;
+      let imgH = canvas.height * imgW / canvas.width;
+      if (imgH > pageH - margin * 2) { imgH = pageH - margin * 2; imgW = canvas.width * imgH / canvas.height; }
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', margin, margin, imgW, imgH);
+    } finally {
+      head.remove();
+    }
   }
+  pdf.save(`NMCレジデント勤務表_${y}${pad2(m + 1)}.pdf`);
 }
 
 /* ───────── Google Calendar ───────── */
