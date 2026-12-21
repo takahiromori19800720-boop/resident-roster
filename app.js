@@ -330,14 +330,18 @@ function healGairaiEntries(months, staff, keys) {
 
 /* ───────── Counts (年度: 4月〜3月) ───────── */
 function countsFor(months, staff, fy) {
-  const out = Object.fromEntries(staff.map(s => [s.id, { w: 0, w1: 0, w2: 0, toban: 0, h: 0, h1: 0, h2: 0, nakazawa: 0, urakami: 0, kinen: 0, tochoku: 0 }]));
+  const out = Object.fromEntries(staff.map(s => [s.id, { w: 0, w1: 0, w2: 0, w1ss: 0, w2ss: 0, toban: 0, h: 0, h1: 0, h2: 0, nakazawa: 0, urakami: 0, kinen: 0, tochoku: 0 }]));
   fiscalMonths(fy).forEach(ym => {
     const cells = months[ym]?.cells || {};
     Object.entries(cells).forEach(([sid, days]) => {
       if (!out[sid]) return;
       Object.entries(days).forEach(([d, c]) => {
         const k = `${ym}-${pad2(Number(d))}`;
-        if ((c === 'w1' || c === 'w2') && dowOfKey(k) === 6) { out[sid].w++; out[sid][c]++; }   // 週末は土曜で1ブロック
+        if (c === 'w1' || c === 'w2') {
+          const dow = dowOfKey(k);
+          if (dow === 6) { out[sid].w++; out[sid][c]++; }   // 自動下書きの公平性は土曜で1ブロック
+          if (dow === 6 || dow === 0) out[sid][c + 'ss']++;   // 集計の表示は土日で2回
+        }
         else if (c === 'toban') out[sid].toban++;
         else if (c === 'h1' || c === 'h2') { out[sid].h++; out[sid][c]++; }
         else if (c === 'nakazawa') out[sid].nakazawa++;
@@ -1286,7 +1290,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
   const people = [];
   const seen = new Set();
   yms.forEach(m => listedIn(staff, m).forEach(s => { if (seen.has(s.id) || isExtOnly(s)) return; seen.add(s.id); people.push(s); }));
-  const slotCount = (code) => Object.fromEntries(people.map(s => [s.id, blocks.filter(b => getCode(months, b.satKey, s.id) === code).length]));
+  const slotCount = (code) => Object.fromEntries(people.map(s => [s.id, blocks.reduce((n, b) => n + [b.satKey, b.days[2]].filter(k => getCode(months, k, s.id) === code).length, 0)]));
   const w1Count = slotCount('w1');
   const w2Count = slotCount('w2');
 
@@ -1929,9 +1933,11 @@ function StatsPanel({ months, staff, ym }) {
   const dutyKeys = ['w1', 'w2', 'h1', 'h2', 'sum1', 'sum2', 'sum12', 'toban'];
   const countOf = (sid, key) => {
     const c = counts[sid] || {};
-    if (key === 'sum1') return (c.w1 || 0) + (c.h1 || 0);
-    if (key === 'sum2') return (c.w2 || 0) + (c.h2 || 0);
-    if (key === 'sum12') return (c.w1 || 0) + (c.h1 || 0) + (c.w2 || 0) + (c.h2 || 0);
+    if (key === 'w1') return c.w1ss || 0;
+    if (key === 'w2') return c.w2ss || 0;
+    if (key === 'sum1') return (c.w1ss || 0) + (c.h1 || 0);
+    if (key === 'sum2') return (c.w2ss || 0) + (c.h2 || 0);
+    if (key === 'sum12') return (c.w1ss || 0) + (c.h1 || 0) + (c.w2ss || 0) + (c.h2 || 0);
     return c[key] || 0;
   };
   return (
@@ -1942,7 +1948,7 @@ function StatsPanel({ months, staff, ym }) {
           <div className="ym">{fy}年度</div>
           <button onClick={() => setFy(fy + 1)} aria-label="次年度">›</button>
         </div>
-        <span className="muted">{fy}年4月〜{fy + 1}年3月の回数（週末は金土日で1回、祝日は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日②、①＋②合計はその和）</span>
+        <span className="muted">{fy}年4月〜{fy + 1}年3月の回数（週末は土日で2回、祝日は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日②、①＋②合計はその和）</span>
       </div>
       <table className="list">
         <thead><tr><th>氏名</th>{cols.map(([k, l]) => <th key={k} style={{ textAlign: 'right' }}>{l}</th>)}</tr></thead>
