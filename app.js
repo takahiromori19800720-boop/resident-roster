@@ -275,7 +275,7 @@ const restoredDutyCode = (months, k, sid) => gairaiPeriods(months, sid).some(p =
 
 /* ───────── Counts (年度: 4月〜3月) ───────── */
 function countsFor(months, staff, fy) {
-  const out = Object.fromEntries(staff.map(s => [s.id, { w: 0, w1: 0, w2: 0, toban: 0, h: 0, nakazawa: 0, urakami: 0, kinen: 0, tochoku: 0 }]));
+  const out = Object.fromEntries(staff.map(s => [s.id, { w: 0, w1: 0, w2: 0, toban: 0, h: 0, h1: 0, h2: 0, nakazawa: 0, urakami: 0, kinen: 0, tochoku: 0 }]));
   fiscalMonths(fy).forEach(ym => {
     const cells = months[ym]?.cells || {};
     Object.entries(cells).forEach(([sid, days]) => {
@@ -284,7 +284,7 @@ function countsFor(months, staff, fy) {
         const k = `${ym}-${pad2(Number(d))}`;
         if ((c === 'w1' || c === 'w2') && dowOfKey(k) === 6) { out[sid].w++; out[sid][c]++; }   // 週末は土曜で1ブロック
         else if (c === 'toban') out[sid].toban++;
-        else if (c === 'h1' || c === 'h2') out[sid].h++;
+        else if (c === 'h1' || c === 'h2') { out[sid].h++; out[sid][c]++; }
         else if (c === 'nakazawa') out[sid].nakazawa++;
         else if (c === 'urakami' && dowOfKey(k) === 6) out[sid].urakami++;
         else if (c === 'kinen') out[sid].kinen++;
@@ -1782,11 +1782,12 @@ function StatsPanel({ months, staff, ym }) {
   const [fy, setFy] = useState(fiscalYearOf(ym));
   const counts = useMemo(() => countsFor(months, staff, fy), [months, staff, fy]);
   const people = staff.filter(s => fiscalMonths(fy).some(m => isStaffActiveIn(s, m)));
-  const cols = [['w', '週末'], ['w1', '週末①'], ['w2', '週末②'], ['toban', '平日当番'], ['h', '祝日'], ['nakazawa', '中澤'], ['urakami', '浦上'], ['kinen', '記念'], ['tochoku', '当直']];
+  const cols = [['w1', '週末①'], ['w2', '週末②'], ['h1', '祝日①'], ['h2', '祝日②'], ['toban', '平日当番'], ['nakazawa', '中澤'], ['urakami', '浦上'], ['kinen', '記念'], ['tochoku', '当直']];
+  const dutyKeys = ['w1', 'w2', 'h1', 'h2', 'toban'];
   const spread = (key) => {
-    let base = ['w', 'w1', 'w2', 'toban', 'h'].includes(key) ? people.filter(s => !isExtOnly(s)) : people;
-    if (key === 'w1' && MIDORI === 'w1') base = base.filter(s => s.omura);
-    if (key === 'w2' && MIDORI === 'w2') base = base.filter(s => s.omura);
+    let base = dutyKeys.includes(key) ? people.filter(s => !isExtOnly(s)) : people;
+    if ((key === 'w1' && MIDORI === 'w1') || (key === 'h1' && MIDORI_H === 'h1')) base = base.filter(s => s.omura);
+    if ((key === 'w2' && MIDORI === 'w2') || (key === 'h2' && MIDORI_H === 'h2')) base = base.filter(s => s.omura);
     const v = base.map(s => counts[s.id]?.[key] || 0);
     return v.length ? Math.max(...v) - Math.min(...v) : 0;
   };
@@ -1798,12 +1799,12 @@ function StatsPanel({ months, staff, ym }) {
           <div className="ym">{fy}年度</div>
           <button onClick={() => setFy(fy + 1)} aria-label="次年度">›</button>
         </div>
-        <span className="muted">{fy}年4月〜{fy + 1}年3月の回数（週末は金土日で1回）</span>
+        <span className="muted">{fy}年4月〜{fy + 1}年3月の回数（週末は金土日で1回、祝日は1日1回）</span>
       </div>
       <table className="list">
         <thead><tr><th>氏名</th>{cols.map(([k, l]) => <th key={k} style={{ textAlign: 'right' }}>{l}</th>)}</tr></thead>
         <tbody>
-          {people.map(s => <tr key={s.id}><td>{s.name}{isExtOnly(s) ? <span className="pill" style={{ marginLeft: 6 }}>外勤</span> : null}</td>{cols.map(([k]) => <td key={k} className="num">{isExtOnly(s) && ['w', 'w1', 'w2', 'toban', 'h'].includes(k) ? '—' : (counts[s.id]?.[k] || 0)}</td>)}</tr>)}
+          {people.map(s => <tr key={s.id}><td>{s.name}{isExtOnly(s) ? <span className="pill" style={{ marginLeft: 6 }}>外勤</span> : null}</td>{cols.map(([k]) => <td key={k} className="num">{isExtOnly(s) && dutyKeys.includes(k) ? '—' : (counts[s.id]?.[k] || 0)}</td>)}</tr>)}
           <tr><td className="muted">最大−最小</td>{cols.map(([k]) => <td key={k} className="num muted">{spread(k)}</td>)}</tr>
         </tbody>
       </table>
