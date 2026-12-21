@@ -275,14 +275,14 @@ const restoredDutyCode = (months, k, sid) => gairaiPeriods(months, sid).some(p =
 
 /* ───────── Counts (年度: 4月〜3月) ───────── */
 function countsFor(months, staff, fy) {
-  const out = Object.fromEntries(staff.map(s => [s.id, { w: 0, toban: 0, h: 0, nakazawa: 0, urakami: 0, kinen: 0, tochoku: 0 }]));
+  const out = Object.fromEntries(staff.map(s => [s.id, { w: 0, w1: 0, w2: 0, toban: 0, h: 0, nakazawa: 0, urakami: 0, kinen: 0, tochoku: 0 }]));
   fiscalMonths(fy).forEach(ym => {
     const cells = months[ym]?.cells || {};
     Object.entries(cells).forEach(([sid, days]) => {
       if (!out[sid]) return;
       Object.entries(days).forEach(([d, c]) => {
         const k = `${ym}-${pad2(Number(d))}`;
-        if ((c === 'w1' || c === 'w2') && dowOfKey(k) === 6) out[sid].w++;       // 週末は土曜で1ブロック
+        if ((c === 'w1' || c === 'w2') && dowOfKey(k) === 6) { out[sid].w++; out[sid][c]++; }   // 週末は土曜で1ブロック
         else if (c === 'toban') out[sid].toban++;
         else if (c === 'h1' || c === 'h2') out[sid].h++;
         else if (c === 'nakazawa') out[sid].nakazawa++;
@@ -464,6 +464,7 @@ function draftWeekends(months, staff, startYm, count) {
     });
   });
   const counts = countsFor(local, staff, fy);
+  const slotCounts = Object.fromEntries(staff.map(s => [s.id, { w1: counts[s.id]?.w1 || 0, w2: counts[s.id]?.w2 || 0 }]));
   const prevBlock = weekendBlocks(addMonths(startYm, -1), 1).pop();
   let prevPair = prevBlock ? new Set([...holdersOf(months, prevBlock.satKey, 'w1', staff), ...holdersOf(months, prevBlock.satKey, 'w2', staff)]) : new Set();
 
@@ -475,8 +476,9 @@ function draftWeekends(months, staff, startYm, count) {
       !tochokuBefore(local, b.days[0], sid) &&
       !gairaiWeekendMiddle(local, b, sid);
     const monthLoad = (sid) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && ['w1', 'w2'].includes(getCode(local, k, sid))).length;
-    const score = (sid) => (counts[sid]?.w || 0) + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
-    const pick = (cands) => shuffle(cands).sort((x, y) => score(x) - score(y))[0];
+    const monthSlotLoad = (sid, slot) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && getCode(local, k, sid) === slot).length;
+    const score = (sid, slot) => (slotCounts[sid]?.[slot] || 0) + (counts[sid]?.w || 0) * 0.25 + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
+    const pick = (cands, slot) => shuffle(cands).sort((x, y) => score(x, slot) - score(y, slot))[0];
 
     const order = MIDORI === 'w1' ? ['w1', 'w2'] : ['w2', 'w1'];
     order.forEach(slot => {
@@ -498,10 +500,19 @@ function draftWeekends(months, staff, startYm, count) {
         const min = Math.min(...cands.map(monthLoad));
         cands = cands.filter(sid => monthLoad(sid) === min);   // ③ 同じ月の回数が少ない人
       }
-      const chosen = pick(cands);
+      if (cands.length) {
+        const minSlotMonth = Math.min(...cands.map(sid => monthSlotLoad(sid, slot)));
+        cands = cands.filter(sid => monthSlotLoad(sid, slot) === minSlotMonth);   // ④ 同じ月の①または②が少ない人
+      }
+      if (cands.length) {
+        const minSlot = Math.min(...cands.map(sid => slotCounts[sid]?.[slot] || 0));
+        cands = cands.filter(sid => (slotCounts[sid]?.[slot] || 0) === minSlot);   // ⑤ 年度の①または②が少ない人
+      }
+      const chosen = pick(cands, slot);
       if (!chosen) { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：候補なし`); return; }
       b.days.forEach(k => put(k, chosen, slot));
       cur[slot] = chosen; rangeCount[chosen]++;
+      if (slotCounts[chosen]) slotCounts[chosen][slot]++;
     });
     prevPair = new Set([cur.w1, cur.w2].filter(Boolean));
   });
@@ -1212,7 +1223,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、同じ月の回数が少ない人を優先します。そのうえで、週末①と週末②の回数がそれぞれ偏らないようにします。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="list" style={{ minWidth: 1320 }}>
           <thead><tr><th>週末（金〜日）</th><th>別枠</th><th>{codeLabel(MIDORI)}（みどり）</th><th>{codeLabel(OTHER_W)}</th><th>記念（第1土）</th><th>浦上（第2土日）</th><th>状態</th></tr></thead>
@@ -1771,8 +1782,14 @@ function StatsPanel({ months, staff, ym }) {
   const [fy, setFy] = useState(fiscalYearOf(ym));
   const counts = useMemo(() => countsFor(months, staff, fy), [months, staff, fy]);
   const people = staff.filter(s => fiscalMonths(fy).some(m => isStaffActiveIn(s, m)));
-  const cols = [['w', '週末'], ['toban', '平日当番'], ['h', '祝日'], ['nakazawa', '中澤'], ['urakami', '浦上'], ['kinen', '記念'], ['tochoku', '当直']];
-  const spread = (key) => { const base = ['w', 'toban', 'h'].includes(key) ? people.filter(s => !isExtOnly(s)) : people; const v = base.map(s => counts[s.id]?.[key] || 0); return v.length ? Math.max(...v) - Math.min(...v) : 0; };
+  const cols = [['w', '週末'], ['w1', '週末①'], ['w2', '週末②'], ['toban', '平日当番'], ['h', '祝日'], ['nakazawa', '中澤'], ['urakami', '浦上'], ['kinen', '記念'], ['tochoku', '当直']];
+  const spread = (key) => {
+    let base = ['w', 'w1', 'w2', 'toban', 'h'].includes(key) ? people.filter(s => !isExtOnly(s)) : people;
+    if (key === 'w1' && MIDORI === 'w1') base = base.filter(s => s.omura);
+    if (key === 'w2' && MIDORI === 'w2') base = base.filter(s => s.omura);
+    const v = base.map(s => counts[s.id]?.[key] || 0);
+    return v.length ? Math.max(...v) - Math.min(...v) : 0;
+  };
   return (
     <div className="page">
       <div className="toolbar">
@@ -1786,7 +1803,7 @@ function StatsPanel({ months, staff, ym }) {
       <table className="list">
         <thead><tr><th>氏名</th>{cols.map(([k, l]) => <th key={k} style={{ textAlign: 'right' }}>{l}</th>)}</tr></thead>
         <tbody>
-          {people.map(s => <tr key={s.id}><td>{s.name}{isExtOnly(s) ? <span className="pill" style={{ marginLeft: 6 }}>外勤</span> : null}</td>{cols.map(([k]) => <td key={k} className="num">{isExtOnly(s) && ['w', 'toban', 'h'].includes(k) ? '—' : (counts[s.id]?.[k] || 0)}</td>)}</tr>)}
+          {people.map(s => <tr key={s.id}><td>{s.name}{isExtOnly(s) ? <span className="pill" style={{ marginLeft: 6 }}>外勤</span> : null}</td>{cols.map(([k]) => <td key={k} className="num">{isExtOnly(s) && ['w', 'w1', 'w2', 'toban', 'h'].includes(k) ? '—' : (counts[s.id]?.[k] || 0)}</td>)}</tr>)}
           <tr><td className="muted">最大−最小</td>{cols.map(([k]) => <td key={k} className="num muted">{spread(k)}</td>)}</tr>
         </tbody>
       </table>
