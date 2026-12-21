@@ -124,7 +124,7 @@ dev/
 | 木曜当直の人はその週末の当番に入れない（金曜の申し送り） | `tochokuBefore(months, 金曜, sid)` |
 | 当直 → 翌日「明け」を自動付与・解除 | `App` 内の `actions.setCell`（翌日が空欄のときだけ付与） |
 | 中澤は月曜・外来チームから。浦上は第2土日・希望者全員で年度回数の少ない順。記念は第1土曜・希望者のみ・週末当番と重複不可 | `draftMonth()`, `validate()` |
-| 祝日①②は別枠。GW・SW・年末年始は週末も平日も別枠（自動下書き対象外）。②は複数人可 | `getHolidays()`, `specialWindows()`, `isSpecialWeekday()`, `HolidayPanel` |
+| 祝日①②は別枠。GW・SW・年末年始は週末も平日も別枠（自動下書き対象外）。②は複数人可。別枠と祝日の祝日当番は「祝日以外」にしない。祝日当番の外来は注意。状態欄は違反があるとき違反だけ出す | `getHolidays()`, `specialWindows()`, `isSpecialWeekday()`, `HolidayPanel`, `holidayDutyDayOk()`, `shownIssues()` |
 | 公平性は年度（4〜3月）集計。週末①②は土曜で1回、祝日①②は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日②、①＋②合計はその和 | `countsFor()`, `StatsPanel` |
 | 締切（前月15日、月別上書き可）を過ぎるとレジデントは変更不可 | `deadlineOf()`, `isPastDeadline()`, `MyPanel` / `GridView` のガード |
 | 本人の ✖/◎ は本人と管理者にしか見えない | `GridView` の `showPrivate` |

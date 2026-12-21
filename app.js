@@ -279,6 +279,19 @@ const gairaiWeekendEdge = (months, b, sid) => {
     return overlaps || justBefore;
   });
 };
+const gairaiDayKind = (months, k, sid) => {
+  const periods = gairaiPeriods(months, sid);
+  if (periods.some(p => p.start < k && p.end > k)) return '中日';
+  if (periods.some(p => (k >= p.start && k <= p.end) || (p.start > k && p.start <= keyPlus(k, 4)) || (p.end < k && p.end >= keyPlus(k, -4)))) return '前後';
+  return gairaiAround(months, k, sid, 1) ? '前後' : '';
+};
+const holidayDutyDayOk = (k) => isHolidayKey(k) || !!specialNameOf(k);
+const shownIssues = (list) => {
+  const errs = list.filter(i => i.level === 'error');
+  const picked = errs.length ? errs : list.filter(i => i.level === 'warn');
+  const seen = new Set();
+  return picked.filter(i => { const key = i.msg.replace(/^[^ ]+ /, ''); if (seen.has(key)) return false; seen.add(key); return true; });
+};
 const weekendCellFree = (months, k, sid, code) => {
   const c = getCode(months, k, sid);
   return (!c || c === code || c === 'gairai') && !isNg(months, k, sid);
@@ -431,7 +444,7 @@ function validate(months, staff, yms) {
       if (isWeekdayHoliday(k)) {
         if (!h1.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日① 未割当${special ? `（別枠: ${special}）` : ''}`);
         if (RULES.holidaySlots >= 2 && !h2.length) add('info', k, null, `${fmtMd(k)} ${holidayName(k)} 祝日② 未割当${special ? `（別枠: ${special}）` : ''}`);
-      } else if (h1.length || h2.length) {
+      } else if ((h1.length || h2.length) && !holidayDutyDayOk(k)) {
         [...h1, ...h2].forEach(sid => add('warn', k, sid, `${fmtMd(k)} 祝日当番が祝日以外に入っています（${nameOf(sid)}）`));
       }
       if (h1.length || h2.length || isWeekdayHoliday(k)) {
@@ -443,7 +456,8 @@ function validate(months, staff, yms) {
           if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
           if (isExtOnly(byId[sid])) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外勤のみです（祝日当番の対象外）`);
           if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に祝日当番が入っています`);
-          if (gairaiAround(months, k, sid, 1)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来期間中です（祝日当番）`);
+          const gKind = gairaiDayKind(months, k, sid);
+          if (gKind) add('warn', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来の${gKind}です`);
         });
       }
     }
@@ -457,7 +471,8 @@ function validate(months, staff, yms) {
         if (!isStaffActiveIn(byId[sid], ym)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は${isOnLeave(byId[sid], ym) ? 'シフト外の期間' : '在籍期間外'}です`);
         if (isExtOnly(byId[sid])) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外勤のみです（週末当番の対象外）`);
         if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に${codeLabel(getCode(months, k, sid))}が入っています`);
-        if (gairaiAround(months, k, sid, 1)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来期間中です（週末当番）`);
+        const gKind = gairaiDayKind(months, k, sid);
+        if (gKind) add('warn', k, sid, `${fmtMd(k)} ${nameOf(sid)} は外来の${gKind}です`);
       });
     }
     // ✖ に何か入っている（当番類以外）
@@ -1122,7 +1137,8 @@ function GridView({ ym, setYm, months, staff, user, isAdmin, issues, actions, pu
         {isAdmin && (() => { const un = activeIn(staff, ym).filter(s => !md.submitted?.[s.id]); return un.length
           ? <span className="pill warn" title={un.map(s => s.name).join('、')}>未入力 {un.length}名：{un.map(s => s.name).join('・')}</span>
           : <span className="pill ok">全員入力済</span>; })()}
-        {(errCount > 0 || warnCount > 0) && <span className={`pill ${errCount ? 'err' : 'warn'}`}>{errCount ? `違反 ${errCount}` : ''}{errCount && warnCount ? ' / ' : ''}{warnCount ? `注意 ${warnCount}` : ''}</span>}
+        {errCount > 0 && <span className="pill err">違反 {errCount}</span>}
+        {warnCount > 0 && <span className="pill warn" style={{ marginLeft: errCount ? 6 : 0 }}>注意 {warnCount}</span>}
         <div className="grow" />
         {isAdmin && <Fragment>
           <button className={`btn sm ${rangeMode ? 'accent' : ''}`} onClick={() => { setRangeMode(!rangeMode); setAnchor(null); }}>
@@ -1337,7 +1353,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
               const kin = holdersOf(months, b.satKey, 'kinen', staff)[0] || '';
               const ur = holdersOf(months, b.satKey, 'urakami', staff)[0] || '';
               const namesOf = (ids) => ids.map(id => staff.find(s => s.id === id)?.name || id).join('・') || '—';
-              const bi = blockIssues(b);
+              const bi = shownIssues(blockIssues(b));
               const hasErr = bi.some(i => i.level === 'error');
               const holNote = b.days.map(k => holidayName(k) ? `${fmtMd(k)}${holidayName(k)}` : '').filter(Boolean).join(' ');
               return (
@@ -1374,7 +1390,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
                       </SlotCell>
                     : <span className="muted">—</span>}</td>
                   <td>{hasErr ? <span className="pill err">違反 {bi.filter(i => i.level === 'error').length}</span> : bi.length ? <span className="pill warn">注意 {bi.length}</span> : (special || (w1 && w2)) ? <span className="pill ok">OK</span> : <span className="pill">未割当</span>}
-                    {bi.slice(0, 3).map((i, n) => <div key={n} className="muted" style={{ color: i.level === 'error' ? 'var(--danger)' : 'var(--warn)' }}>{i.msg.replace(/^[^ ]+ /, '')}</div>)}
+                    {bi.map((i, n) => <div key={n} className="muted" style={{ color: i.level === 'error' ? 'var(--danger)' : 'var(--warn)' }}>{i.msg.replace(/^[^ ]+ /, '')}</div>)}
                   </td>
                 </tr>
               );
@@ -1447,7 +1463,7 @@ function WeekdayPanel({ ym, setYm, months, staff, isAdmin, push }) {
             const dow = dowOfKey(k);
             const tb = holdersOf(months, k, 'toban', staff)[0] || '';
             const nz = holdersOf(months, k, 'nakazawa', staff)[0] || '';
-            const di = dayIssues(k);
+            const di = shownIssues(dayIssues(k));
             return (
               <tr key={k}>
                 <td className="date">{fmtMd(k)}{isSpecialWeekday(k) && <div><span className="pill warn">別枠 {specialNameOf(k)}・自動下書き対象外</span></div>}</td>
