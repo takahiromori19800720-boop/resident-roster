@@ -1782,15 +1782,15 @@ function StatsPanel({ months, staff, ym }) {
   const [fy, setFy] = useState(fiscalYearOf(ym));
   const counts = useMemo(() => countsFor(months, staff, fy), [months, staff, fy]);
   const people = staff.filter(s => fiscalMonths(fy).some(m => isStaffActiveIn(s, m)));
-  const cols = [['w1', '週末①'], ['w2', '週末②'], ['h1', '祝日①'], ['h2', '祝日②'], ['sum1', '①合計'], ['sum2', '②合計'], ['toban', '平日当番'], ['nakazawa', '中澤'], ['urakami', '浦上'], ['kinen', '記念'], ['tochoku', '当直']];
-  const dutyKeys = ['w1', 'w2', 'h1', 'h2', 'sum1', 'sum2', 'toban'];
+  const cols = [['w1', '週末①'], ['w2', '週末②'], ['h1', '祝日①'], ['h2', '祝日②'], ['sum1', '①合計'], ['sum2', '②合計'], ['sum12', '①＋②合計'], ['toban', '平日当番'], ['nakazawa', '中澤'], ['urakami', '浦上'], ['kinen', '記念'], ['tochoku', '当直']];
+  const dutyKeys = ['w1', 'w2', 'h1', 'h2', 'sum1', 'sum2', 'sum12', 'toban'];
   const countOf = (sid, key) => {
     const c = counts[sid] || {};
     if (key === 'sum1') return (c.w1 || 0) + (c.h1 || 0);
     if (key === 'sum2') return (c.w2 || 0) + (c.h2 || 0);
+    if (key === 'sum12') return (c.w1 || 0) + (c.h1 || 0) + (c.w2 || 0) + (c.h2 || 0);
     return c[key] || 0;
   };
-  const totalOf = (key) => people.reduce((n, s) => n + ((isExtOnly(s) && dutyKeys.includes(key)) ? 0 : countOf(s.id, key)), 0);
   return (
     <div className="page">
       <div className="toolbar">
@@ -1799,13 +1799,12 @@ function StatsPanel({ months, staff, ym }) {
           <div className="ym">{fy}年度</div>
           <button onClick={() => setFy(fy + 1)} aria-label="次年度">›</button>
         </div>
-        <span className="muted">{fy}年4月〜{fy + 1}年3月の回数（週末は金土日で1回、祝日は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日②）</span>
+        <span className="muted">{fy}年4月〜{fy + 1}年3月の回数（週末は金土日で1回、祝日は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日②、①＋②合計はその和）</span>
       </div>
       <table className="list">
         <thead><tr><th>氏名</th>{cols.map(([k, l]) => <th key={k} style={{ textAlign: 'right' }}>{l}</th>)}</tr></thead>
         <tbody>
           {people.map(s => <tr key={s.id}><td>{s.name}{isExtOnly(s) ? <span className="pill" style={{ marginLeft: 6 }}>外勤</span> : null}</td>{cols.map(([k]) => <td key={k} className="num">{isExtOnly(s) && dutyKeys.includes(k) ? '—' : countOf(s.id, k)}</td>)}</tr>)}
-          <tr><td>合計</td>{cols.map(([k]) => <td key={k} className="num">{totalOf(k)}</td>)}</tr>
         </tbody>
       </table>
     </div>

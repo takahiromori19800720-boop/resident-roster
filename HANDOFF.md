@@ -125,7 +125,7 @@ dev/
 | 当直 → 翌日「明け」を自動付与・解除 | `App` 内の `actions.setCell`（翌日が空欄のときだけ付与） |
 | 中澤は月曜・外来チームから。浦上は第2土日・希望者全員で年度回数の少ない順。記念は第1土曜・希望者のみ・週末当番と重複不可 | `draftMonth()`, `validate()` |
 | 祝日①②は別枠。GW・SW・年末年始は週末も平日も別枠（自動下書き対象外）。②は複数人可 | `getHolidays()`, `specialWindows()`, `isSpecialWeekday()`, `HolidayPanel` |
-| 公平性は年度（4〜3月）集計。週末①②は土曜で1回、祝日①②は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日② | `countsFor()`, `StatsPanel` |
+| 公平性は年度（4〜3月）集計。週末①②は土曜で1回、祝日①②は1日1回。①合計は週末①＋祝日①、②合計は週末②＋祝日②、①＋②合計はその和 | `countsFor()`, `StatsPanel` |
 | 締切（前月15日、月別上書き可）を過ぎるとレジデントは変更不可 | `deadlineOf()`, `isPastDeadline()`, `MyPanel` / `GridView` のガード |
 | 本人の ✖/◎ は本人と管理者にしか見えない | `GridView` の `showPrivate` |
 | PIN：`rules.requirePin` が `'admin'`（既定）なら管理者のみ、`'all'` で全員 | `needsPin()`, `PinModal`, `pinHash()` |
@@ -144,7 +144,7 @@ dev/
 | 週末当番 | `WeekendPanel` | 3か月分のブロック一覧。自動下書き、記念・浦上の選択、別枠チェック |
 | 平日当番 | `WeekdayPanel` | 1か月分。自動下書き、中澤の選択 |
 | 祝日・連休 | `HolidayPanel` | 祝日①②、別枠の週末①②、連休中の平日の週末①②を日ごとに。勤務表で祝日①②を入れた日も祝日当番として出す。②は追加で複数人 |
-| 集計 | `StatsPanel` | 年度ごとの回数と、各列の合計 |
+| 集計 | `StatsPanel` | 年度ごとの回数。①合計・②合計・①＋②合計を出す |
 | レジデント | `StaffPanel`（+ `StaffModal`） | 一覧・追加・編集・削除、PIN リセット/初期 PIN、管理者権限の移譲 |
 | 提出状況 | `StatusPanel` | 管理者のみ。入力完了/途中/未入力、締切の変更 |
 
