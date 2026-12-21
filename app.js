@@ -527,10 +527,10 @@ function draftWeekends(months, staff, startYm, count) {
       if (slot === MIDORI) cands = cands.filter(sid => staff.find(s => s.id === sid)?.omura);
       const other = cur[slot === 'w1' ? 'w2' : 'w1'];
       if (other) cands = cands.filter(sid => sid !== other);
-      const awayFromGairai = cands.filter(sid => !gairaiWeekendEdge(local, b, sid));
-      if (awayFromGairai.length) cands = awayFromGairai;   // 外来の前後の週末は、他に入れる人がいれば後回し
       const rested = cands.filter(sid => !prevPair.has(sid));
       if (rested.length) cands = rested;   // ① 2週連続を先に避ける。避けられる人がいるときだけ外す
+      const awayFromGairai = cands.filter(sid => !gairaiWeekendEdge(local, b, sid));
+      if (awayFromGairai.length) cands = awayFromGairai;   // 連続を避けたうえで、外来の前後は他に入れる人がいれば後回し
       if (other) {
         const ot = teamOf(local, b.ym, other);
         if (ot) {
