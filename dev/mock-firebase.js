@@ -42,10 +42,10 @@
     }
   };
 
-  const docSnap = (name, id) => ({ id, exists: id in col(name), data: () => (id in col(name) ? clone(col(name)[id]) : undefined) });
+  const docSnap = (name, id) => ({ id, exists: id in col(name), metadata: { fromCache: false }, data: () => (id in col(name) ? clone(col(name)[id]) : undefined) });
   const snapshot = (name) => {
     const ids = Object.keys(col(name));
-    return { empty: ids.length === 0, size: ids.length, docs: ids.map(id => docSnap(name, id)), forEach: (cb) => ids.forEach(id => cb(docSnap(name, id))) };
+    return { empty: ids.length === 0, size: ids.length, metadata: { fromCache: false }, docs: ids.map(id => docSnap(name, id)), forEach: (cb) => ids.forEach(id => cb(docSnap(name, id))) };
   };
 
   const docRef = (name, id) => ({

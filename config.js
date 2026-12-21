@@ -41,7 +41,7 @@ window.APP_CONFIG = {
     silverWeekMinDays: 4,    // 敬老の日を含む連休がこの日数以上なら「別枠 (SW)」扱い
   },
 
-  // ─── 初期レジデント一覧（Firestore が空のときだけ書き込まれます）─
+  // ─── 初期レジデント一覧（サーバー上の Firestore が空のときだけ書き込まれます）─
   //   希望する外勤先は各自がマイ予定の「自分の設定」で選ぶ（omura: みどり / urakami: 浦上 / ueda: 上田記念）  noDuty: 当番対象外
   //   startYm/endYm: 在籍期間 ("2026-10" 形式、空なら無制限)
   seedStaff: [

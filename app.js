@@ -1867,6 +1867,25 @@ function Header({ user, isAdmin, onLogout }) {
 
 /* ───────── App ───────── */
 const TABS = [['my', 'マイ予定'], ['grid', '勤務表'], ['weekend', '週末当番'], ['weekday', '平日当番'], ['holiday', '祝日・連休'], ['stats', '集計'], ['staff', 'レジデント'], ['status', '提出状況']];
+/* 初期レジデントは、サーバー上の rr_staff が本当に空のときだけ作る。
+   届かなかった読み取りを空とみなすと、既存の設定を初期データで上書きしてしまう。 */
+async function seedStaffIfServerEmpty() {
+  const snap = await staffCol().get({ source: 'server' });
+  if (snap.metadata?.fromCache) return;
+  if (!snap.empty || !CONFIG.seedStaff?.length) return;
+  const missing = [];
+  for (const s of CONFIG.seedStaff) {
+    const cur = await staffCol().doc(s.id).get({ source: 'server' });
+    if (cur.metadata?.fromCache) return;
+    if (!cur.exists) missing.push(s);
+  }
+  if (!missing.length) return;
+  const batch = db.batch();
+  const now = Date.now();
+  missing.forEach(s => batch.set(staffCol().doc(s.id), { ...s, createdAt: now }));
+  await batch.commit();
+}
+
 function App() {
   const [hydrated, setHydrated] = useState(false);
   const [staff, setStaff] = useState([]);
@@ -1882,12 +1901,7 @@ function App() {
     (async () => {
       try { await firebase.auth().signInAnonymously(); } catch (e) { console.warn('anonymous auth skipped:', e?.message); }
       try {
-        const snap = await staffCol().get();
-        if (snap.empty && CONFIG.seedStaff?.length) {
-          const batch = db.batch();
-          CONFIG.seedStaff.forEach(s => batch.set(staffCol().doc(s.id), { ...s, createdAt: Date.now() }));
-          await batch.commit();
-        }
+        await seedStaffIfServerEmpty();
       } catch (e) { console.error('seed failed', e); push('Firestore に接続できません。ルールと設定を確認してください', 'error'); }
       unsubs.push(staffCol().onSnapshot(snap => {
         const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));

@@ -75,7 +75,7 @@ dev/
 | `profileDone` | bool | 初回の「自分の設定」（希望する外勤先）を済ませたか |
 | `createdAt` | number | 作成時刻 |
 
-初期データは `config.js` の `seedStaff` にあり、**`rr_staff` が空のときだけ**アプリ起動時に書き込まれます（`App` の `useEffect`）。
+初期データは `config.js` の `seedStaff` にあり、**サーバーから読んだ `rr_staff` が空のときだけ**アプリ起動時に書き込まれます（`seedStaffIfServerEmpty`）。通信できずに空に見えた場合は書き込みません。既存の `r00`〜 があるときは上書きしません。
 
 ### `rr_months/{YYYY-MM}` — 月ごとに1ドキュメント
 
@@ -226,6 +226,6 @@ Firebase コンソール → Firestore Database → `rr_staff` / `rr_months`。�
 | `rules.silverWeekMinDays` | `4` | 敬老の日を含む連休がこの日数以上なら別枠（SW） |
 | `rules.requirePin` | `'admin'` | PIN を求める範囲（`'admin'` / `'all'` / `'none'`） |
 | `google.calendarId` | （専用カレンダー） | 同期先 |
-| `seedStaff` | 11名 | `rr_staff` が空のときの初期データ |
+| `seedStaff` | 11名 | サーバー上の `rr_staff` が空のときの初期データ |
 
 `config.js` の Firebase 設定値（apiKey など）は Web アプリ用の公開キーで、秘密情報ではありません（アクセス制御は Firestore ルール側）。
