@@ -268,21 +268,17 @@ function gairaiPeriods(months, sid) {
   });
   return periods;
 }
-function overlappingSaturdays(p) {
-  const out = [];
-  for (let fri = keyPlus(p.start, -2); fri <= p.end; fri = keyPlus(fri, 1)) {
-    if (dowOfKey(fri) !== 5) continue;
-    const days = [fri, keyPlus(fri, 1), keyPlus(fri, 2)];
-    if (days.some(x => x >= p.start && x <= p.end)) out.push(days[1]);
-  }
-  return out;
-}
-/* 外来2週間などの真ん中の週末だけ不可。最初と最後の週末は当番に入れる */
-const gairaiWeekendMiddle = (months, b, sid) => gairaiPeriods(months, sid).some(p => {
-  const sats = overlappingSaturdays(p);
-  const i = sats.indexOf(b.satKey);
-  return i > 0 && i < sats.length - 1;
-});
+/* 外来と外来の間の週末は不可。月をまたいでも同じ。直前の週末と、期間の最後の週末は可 */
+const gairaiWeekendBetween = (months, b, sid) => gairaiPeriods(months, sid).some(p => p.start < b.days[0] && p.end > b.days[2]);
+const gairaiWeekendEdge = (months, b, sid) => {
+  if (gairaiWeekendBetween(months, b, sid)) return false;
+  const sun = b.days[2];
+  return gairaiPeriods(months, sid).some(p => {
+    const overlaps = b.days.some(k => k >= p.start && k <= p.end);
+    const justBefore = p.start > sun && p.start <= keyPlus(sun, 4);
+    return overlaps || justBefore;
+  });
+};
 const weekendCellFree = (months, k, sid, code) => {
   const c = getCode(months, k, sid);
   return (!c || c === code || c === 'gairai') && !isNg(months, k, sid);
@@ -375,8 +371,8 @@ function validate(months, staff, yms) {
         if (code !== slot) add('warn', k, sid, `${fmtMd(k)} ${nameOf(sid)} の${codeLabel(slot)}が3日そろっていません（${code ? codeLabel(code) : '空欄'}）`);
         if (isNg(months, k, sid)) add('error', k, sid, `${fmtMd(k)} ${nameOf(sid)} の不可日（✖）に${codeLabel(slot)}が入っています`);
       });
-      if (gairaiWeekendMiddle(months, b, sid))
-        add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来期間の中日です`);
+      if (gairaiWeekendBetween(months, b, sid))
+        add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は外来と外来の間の週末です`);
       if (tochokuBefore(months, b.days[0], sid)) add('error', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は木曜当直（金曜の申し送りがあるため週末当番不可）`);
       if (prevPair && prevPair.has(sid)) add('warn', b.satKey, sid, `${fmtMd(b.satKey)} ${nameOf(sid)} は2週連続の週末当番です`);
     }));
@@ -501,6 +497,7 @@ function draftWeekends(months, staff, startYm, count) {
     ['w1', 'w2'].forEach(slot => {
       const sid = holdersOf(local, b.satKey, slot, staff)[0];
       if (!sid || b.days.some(k => getCode(local, k, sid) === slot && isLocked(local, k, sid))) return;
+      if (gairaiWeekendBetween(local, b, sid)) return;   // 既存の割当は残し、違反表示だけにする
       b.days.forEach(k => { if (getCode(local, k, sid) === slot) release(k, sid); });
     });
   });
@@ -517,7 +514,7 @@ function draftWeekends(months, staff, startYm, count) {
     const pool = activeIn(staff, b.ym);
     const eligible = (sid, slot) => b.days.every(k => weekendCellFree(local, k, sid, slot)) &&
       !tochokuBefore(local, b.days[0], sid) &&
-      !gairaiWeekendMiddle(local, b, sid);
+      !gairaiWeekendBetween(local, b, sid);
     const monthLoad = (sid) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && ['w1', 'w2'].includes(getCode(local, k, sid))).length;
     const monthSlotLoad = (sid, slot) => monthKeys(b.ym).filter(k => dowOfKey(k) === 6 && getCode(local, k, sid) === slot).length;
     const score = (sid, slot) => (fairIds.has(sid) ? sum12(sid) : 0) + (slotCounts[sid]?.[slot] || 0) + (counts[sid]?.w || 0) * 0.25 + rangeCount[sid] * 1.0 + (prevPair.has(sid) ? 0.75 : 0) - (b.days.some(k => isWish(local, k, sid)) ? 1.0 : 0);
@@ -530,6 +527,8 @@ function draftWeekends(months, staff, startYm, count) {
       if (slot === MIDORI) cands = cands.filter(sid => staff.find(s => s.id === sid)?.omura);
       const other = cur[slot === 'w1' ? 'w2' : 'w1'];
       if (other) cands = cands.filter(sid => sid !== other);
+      const awayFromGairai = cands.filter(sid => !gairaiWeekendEdge(local, b, sid));
+      if (awayFromGairai.length) cands = awayFromGairai;   // 外来の前後の週末は、他に入れる人がいれば後回し
       const rested = cands.filter(sid => !prevPair.has(sid));
       if (rested.length) cands = rested;   // ① 2週連続を先に避ける。避けられる人がいるときだけ外す
       if (other) {
@@ -1261,7 +1260,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
   };
   const statusFor = (b, slot) => (s) => {
     const free = b.days.every(k => weekendCellFree(months, k, s.id, slot));
-    const inG = gairaiWeekendMiddle(months, b, s.id);
+    const inG = gairaiWeekendBetween(months, b, s.id) || gairaiWeekendEdge(months, b, s.id);
     const ng = b.days.some(k => isNg(months, k, s.id));
     const parts = [];
     if (isOnLeave(s, b.ym)) parts.push('シフト外');
@@ -1316,7 +1315,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選びます。そのうえで、祝日当番（GW・SW・年末年始を除く）や浦上の前後の週はなるべく外し、週末①または週末②が少ない人を優先し、週末①と週末②の合計が偏らないようにします。祝日の回数は、この比較に含めません。同じ月の回数は、そのあとで見ます。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来と外来の間の週末には当番を入れません。月をまたぐ場合も同じです。外来の直前の週末と、期間の最後の週末は、他に入れる人がいないときだけ使います。自動下書きは、2週連続を先に避け、その次に別チームを選びます。そのうえで、祝日当番（GW・SW・年末年始を除く）や浦上の前後の週はなるべく外し、週末①または週末②が少ない人を優先し、週末①と週末②の合計が偏らないようにします。祝日の回数は、この比較に含めません。同じ月の回数は、そのあとで見ます。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
       <div className="toolbar" style={{ gap: 6 }}>
         <span className="muted">{codeLabel('w1')}</span>
         {people.map(s => <span key={s.id} className="pill">{s.name} {w1Count[s.id]}</span>)}
