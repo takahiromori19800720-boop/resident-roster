@@ -289,6 +289,17 @@ const weekendCellFree = (months, k, sid, code) => {
 };
 const restoredDutyCode = (months, k, sid) => gairaiPeriods(months, sid).some(p => k >= p.start && k <= p.end) ? 'gairai' : null;
 const fairnessYearIds = (staff, fy) => new Set(staff.filter(s => s.status === 'active' && !s.noDuty && !isExtOnly(s) && fiscalMonths(fy).every(m => isStaffActiveIn(s, m))).map(s => s.id));
+/* 祝日当番（GW・SW・年末年始は除く）か浦上が、この週末の前の週か次の週にある */
+const nearHolidayOrUrakami = (months, b, sid) => {
+  const from = keyPlus(b.days[0], -7), to = keyPlus(b.days[2], 7);
+  for (let k = from; k <= to; k = keyPlus(k, 1)) {
+    if (k >= b.days[0] && k <= b.days[2]) continue;
+    const c = getCode(months, k, sid);
+    if (c === 'urakami') return true;
+    if ((c === 'h1' || c === 'h2') && !specialNameOf(k)) return true;
+  }
+  return false;
+};
 function healGairaiEntries(months, staff, keys) {
   const local = JSON.parse(JSON.stringify(months));
   const entries = [];
@@ -496,8 +507,7 @@ function draftWeekends(months, staff, startYm, count) {
   const counts = countsFor(local, staff, fy);
   const slotCounts = Object.fromEntries(staff.map(s => [s.id, { w1: counts[s.id]?.w1 || 0, w2: counts[s.id]?.w2 || 0 }]));
   const fairIds = fairnessYearIds(staff, fy);
-  const sum12 = (sid) => (slotCounts[sid]?.w1 || 0) + (slotCounts[sid]?.w2 || 0) + (counts[sid]?.h1 || 0) + (counts[sid]?.h2 || 0);
-  const slotTotal = (sid, slot) => (slotCounts[sid]?.[slot] || 0) + (counts[sid]?.[slot === 'w1' ? 'h1' : 'h2'] || 0);
+  const sum12 = (sid) => (slotCounts[sid]?.w1 || 0) + (slotCounts[sid]?.w2 || 0);
   const prevBlock = weekendBlocks(addMonths(startYm, -1), 1).pop();
   let prevPair = prevBlock ? new Set([...holdersOf(months, prevBlock.satKey, 'w1', staff), ...holdersOf(months, prevBlock.satKey, 'w2', staff)]) : new Set();
 
@@ -529,31 +539,29 @@ function draftWeekends(months, staff, startYm, count) {
           if (diff.length) cands = diff;   // ② その中で別チーム。いなければ連続回避を優先して同チームでも入れる
         }
       }
+      const clearNear = cands.filter(sid => !nearHolidayOrUrakami(local, b, sid));
+      if (clearNear.length) cands = clearNear;   // ③ 祝日当番・浦上の前後の週はなるべく外す。外せる人がいるときだけ
       if (cands.length) {
         const fairPool = cands.filter(sid => fairIds.has(sid));
         if (fairPool.length) {
-          const minTotal = Math.min(...fairPool.map(sid => slotTotal(sid, slot)));
-          cands = cands.filter(sid => !fairIds.has(sid) || slotTotal(sid, slot) === minTotal);   // ③ 年度の①合計または②合計が少ない人。在籍が短い人・シフト外の人は比べない
+          const minSlot = Math.min(...fairPool.map(sid => slotCounts[sid]?.[slot] || 0));
+          cands = cands.filter(sid => !fairIds.has(sid) || (slotCounts[sid]?.[slot] || 0) === minSlot);   // ④ 週末①または週末②が少ない人。祝日は含めない
         }
-      }
-      if (cands.length) {
-        const min = Math.min(...cands.map(monthLoad));
-        cands = cands.filter(sid => monthLoad(sid) === min);   // ④ 同じ月の回数が少ない人
       }
       if (cands.length) {
         const fairPool = cands.filter(sid => fairIds.has(sid));
         if (fairPool.length) {
           const minSum = Math.min(...fairPool.map(sum12));
-          cands = cands.filter(sid => !fairIds.has(sid) || sum12(sid) === minSum);   // ⑤ 年度の①＋②が少ない人。在籍が短い人・シフト外の人は比べない
+          cands = cands.filter(sid => !fairIds.has(sid) || sum12(sid) === minSum);   // ⑤ 週末①＋週末②が少ない人。祝日は含めない
         }
       }
       if (cands.length) {
-        const minSlotMonth = Math.min(...cands.map(sid => monthSlotLoad(sid, slot)));
-        cands = cands.filter(sid => monthSlotLoad(sid, slot) === minSlotMonth);   // ⑥ 同じ月の①または②が少ない人
+        const min = Math.min(...cands.map(monthLoad));
+        cands = cands.filter(sid => monthLoad(sid) === min);   // ⑥ 同じ月の回数が少ない人
       }
       if (cands.length) {
-        const minSlot = Math.min(...cands.map(sid => slotCounts[sid]?.[slot] || 0));
-        cands = cands.filter(sid => (slotCounts[sid]?.[slot] || 0) === minSlot);   // ⑦ 年度の週末①または週末②が少ない人
+        const minSlotMonth = Math.min(...cands.map(sid => monthSlotLoad(sid, slot)));
+        cands = cands.filter(sid => monthSlotLoad(sid, slot) === minSlotMonth);   // ⑦ 同じ月の①または②が少ない人
       }
       const chosen = pick(cands, slot);
       if (!chosen) { skipped.push(`${fmtMd(b.satKey)} ${codeLabel(slot)}：候補なし`); return; }
@@ -1279,7 +1287,7 @@ function WeekendPanel({ ym, setYm, months, staff, isAdmin, push }) {
           <button className="btn sm danger" onClick={doClear}>この範囲を消去</button>
         </Fragment>}
       </div>
-      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選び、年度の①合計と②合計がそれぞれ偏らないようにします。そのうえで、同じ月の回数が少ない人を優先し、年度の①＋②合計が偏らないようにし、週末①と週末②の回数もそれぞれ偏らないようにします。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
+      <p className="note">{codeLabel(MIDORI)}＝みどり兼任（大村在住者）、{codeLabel(OTHER_W)}＝{codeLabel(MIDORI)}と別チーム。金土日を同じ2人が通しで担当します。外来期間は、最初と最後の週末なら当番に入れます。真ん中の週末は入れません。自動下書きは、2週連続を先に避け、その次に別チームを選びます。そのうえで、祝日当番（GW・SW・年末年始を除く）や浦上の前後の週はなるべく外し、週末①または週末②が少ない人を優先し、週末①と週末②の合計が偏らないようにします。祝日の回数は、この比較に含めません。同じ月の回数は、そのあとで見ます。在籍期間が年度を通していない人と、シフト外の期間がある人は、この合計の比較から外します。外来の日に当番が入ったあとで入れ直すと、当番を外した日は外来に戻します。手入力も自動下書きも最初は薄い色の下書きです。枠の「確定」を押すと濃い色になり、自動下書きでは入れ替わりません。確定した枠も手では消せます。別枠（GW・SW・年末年始）の週末は「祝日・連休」画面で日ごとに調整し、②は複数人入れられます。</p>
       <div className="toolbar" style={{ gap: 6 }}>
         <span className="muted">{codeLabel('w1')}</span>
         {people.map(s => <span key={s.id} className="pill">{s.name} {w1Count[s.id]}</span>)}
